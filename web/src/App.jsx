@@ -1,0 +1,566 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import maplibregl from 'maplibre-gl';
+import { Protocol } from 'pmtiles';
+import { STRINGS, loadLang, saveLang } from './i18n.js';
+import { loadState, subscribe } from './state.js';
+import {
+  DEM_TILES, WATER, SATELLITE_TILES, SATELLITE_ATTRIBUTION, applyMapType, loadBaseStyle, setLabelLanguage,
+  ownerExpr, controllerExpr, countryColors, colorExpr, hatchImage, sectorLayers, labelsGeoJSON, labelLayer,
+  borderFilter,
+} from './mapStyle.js';
+import InfoPanel from './InfoPanel.jsx';
+import { loadRegionGeo, cutWithPolygon, toMP, fromMP, bbox, hit, ownerOutlines } from './geoedit.js';
+import Admin from './Admin.jsx';
+
+const protocol = new Protocol();
+maplibregl.addProtocol('pmtiles', protocol.tile);
+
+const TILES_URL = import.meta.env.VITE_TILES_URL
+  || new URL(`${import.meta.env.BASE_URL}data/sectors.pmtiles`, window.location.href).href;
+
+// The admin panel opens at <site>/admin (or <site>/#admin).
+const ADMIN = /\/admin\/?$/.test(window.location.pathname) || window.location.hash === '#admin';
+
+function loadMapType() {
+  try { return localStorage.getItem('mapType') || 'political'; } catch { return 'political'; }
+}
+
+export default function App() {
+  const container = useRef(null);
+  const mapRef = useRef(null);
+  const selectedRef = useRef(null);
+  const pickedRef = useRef(new Map()); // sid -> {sid, name, rid, iso}
+  const [lang, setLang] = useState(loadLang);
+  const [mapType, setMapType] = useState(loadMapType);
+  const [roads, setRoads] = useState(() => { try { return localStorage.getItem('roads') !== 'off'; } catch { return true; } });
+  const [state, setState] = useState(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [alliance, setAlliance] = useState('');
+  const [selection, setSelection] = useState(null);
+  const [pickedVersion, setPickedVersion] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const [drawCoords, setDrawCoords] = useState([]);
+  const [drawActive, setDrawActive] = useState(false);
+  const [drawMode, setDrawMode] = useState('polygon'); // 'polygon' for borders, 'line' for front lines
+  const drawActiveRef = useRef(false);
+  const regionSectorsRef = useRef(null);
+  const frontsKeyRef = useRef('');
+  const bordersKeyRef = useRef('');
+  const t = STRINGS[lang];
+
+  const reload = useCallback(
+    () => loadState().then(setState).catch((e) => { console.error(e); setLoadError(e.message ?? String(e)); }),
+    [],
+  );
+
+  useEffect(() => {
+    reload();
+    return subscribe(reload);
+  }, [reload]);
+
+  // In the admin panel: which districts belong to which region (for Shift + click)
+  useEffect(() => {
+    if (!ADMIN) return;
+    fetch(`${import.meta.env.BASE_URL}data/region_sectors.json`)
+      .then((r) => r.json()).then((d) => { regionSectorsRef.current = d; }).catch(console.error);
+  }, []);
+
+  // Map
+  useEffect(() => {
+    let map;
+    loadBaseStyle(lang).then((style) => {
+      map = new maplibregl.Map({
+        container: container.current,
+        style,
+        center: [25, 45],
+        zoom: 2.3,
+        maxZoom: 12,
+        attributionControl: { compact: true },
+        dragRotate: false,
+        pitchWithRotate: false,
+        boxZoom: !ADMIN, // Shift + click selects a whole region in the admin panel
+      });
+      map.touchZoomRotate.disableRotation();
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+      mapRef.current = map;
+      window.__politdsMap = map; // handy for debugging in the browser console
+      map.on('load', () => {
+        const layers = map.getStyle().layers;
+        // Our colours cover the base map's land, parks and towns (no white spots), but stay under
+        // rivers, roads and labels. Water is drawn again on top so lakes and coasts stay crisp.
+        const firstSymbol = layers.find((l) => l.type === 'symbol')?.id;
+        const ABOVE = ['waterway', 'transportation', 'building', 'aeroway'];
+        const beforeId = layers.find((l) => ABOVE.includes(l['source-layer']) || l.type === 'symbol')?.id;
+        const water = layers.find((l) => l['source-layer'] === 'water' && l.type === 'fill');
+        if (water) map.setPaintProperty(water.id, 'fill-color', WATER);
+        if (layers.find((l) => l.id === 'background')) map.setPaintProperty('background', 'background-color', '#bdb8a6');
+
+        map.addSource('satellite', {
+          type: 'raster', tiles: [SATELLITE_TILES], tileSize: 256, maxzoom: 14, attribution: SATELLITE_ATTRIBUTION,
+        });
+        map.addLayer({ id: 'satellite', type: 'raster', source: 'satellite', layout: { visibility: 'none' } }, beforeId);
+        map.addSource('dem', {
+          type: 'raster-dem', tiles: [DEM_TILES], encoding: 'terrarium', tileSize: 256, maxzoom: 12,
+          attribution: 'Terrain: Mapzen, AWS',
+        });
+        map.addLayer({
+          id: 'relief', type: 'hillshade', source: 'dem',
+          paint: { 'hillshade-exaggeration': 0.25, 'hillshade-shadow-color': '#3d3d3d', 'hillshade-highlight-color': '#ffffff' },
+        }, beforeId);
+        map.addSource('politds', {
+          type: 'vector',
+          url: `pmtiles://${TILES_URL}`,
+          promoteId: { sectors: 'sid', regions: 'rid' },
+          attribution: 'Boundaries: geoBoundaries (CC BY 4.0), Natural Earth',
+        });
+        const [fill, occupied, ...lines] = sectorLayers(['get', 'iso'], ['get', 'iso'], {});
+        map.addLayer(fill, 'relief');
+        map.addLayer(occupied, 'relief');
+        // Districts reshaped by a drawing (kind 'sector') sit with the other districts, under the borders;
+        // hand-drawn regions (kind 'custom') go over the old region and country borders, which they replace.
+        map.addSource('custom', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'sid' });
+        const isCustom = ['==', ['get', 'kind'], 'custom'];
+        map.addLayer({ id: 'shapes-fill', type: 'fill', source: 'custom', filter: ['!', isCustom],
+          paint: { 'fill-color': '#999', 'fill-opacity': 1 } }, 'relief');
+        // a thin line in the fill colour hides hairline gaps between these shapes and the simplified tiles
+        map.addLayer({ id: 'shapes-edge', type: 'line', source: 'custom', filter: ['!', isCustom],
+          paint: { 'line-color': '#999', 'line-width': 1.2 } }, 'relief');
+        map.addLayer({ id: 'shapes-occupied', type: 'fill', source: 'custom',
+          filter: ['all', ['!', isCustom], ['!=', ['get', 'owner'], ['get', 'controller']]],
+          paint: { 'fill-pattern': ['concat', 'hatch-', ['get', 'controller']] } }, 'relief');
+        for (const layer of lines.filter((l) => l.id === 'regions-line' || l.id === 'countries-line')) map.addLayer(layer, 'relief');
+        map.addLayer({ id: 'custom-fill', type: 'fill', source: 'custom', filter: isCustom,
+          paint: { 'fill-color': '#999', 'fill-opacity': 1 } }, 'relief');
+        // wider: it also hides the half of an old border line that would stick out past a drawn region
+        map.addLayer({ id: 'custom-edge', type: 'line', source: 'custom', filter: isCustom,
+          paint: { 'line-color': '#999', 'line-width': ['interpolate', ['linear'], ['zoom'], 1, 1.2, 6, 2.6] } }, 'relief');
+        map.addLayer({ id: 'custom-occupied', type: 'fill', source: 'custom',
+          filter: ['all', isCustom, ['!=', ['get', 'owner'], ['get', 'controller']]],
+          paint: { 'fill-pattern': ['concat', 'hatch-', ['get', 'controller']] } }, 'relief');
+        // country borders around hand-drawn regions: the outline of all such regions of one owner together
+        map.addSource('custom-borders', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        map.addLayer({ id: 'custom-borders', type: 'line', source: 'custom-borders', layout: { 'line-join': 'round' },
+          paint: { 'line-color': '#111111', 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 1, 0.5, 6, 1.8] } },
+        'relief');
+        if (water) {
+          map.addLayer({
+            id: 'water-over', type: 'fill', source: water.source, 'source-layer': 'water',
+            filter: water.filter ?? true, paint: { 'fill-color': WATER },
+          }, beforeId);
+        }
+        for (const layer of lines.filter((l) => l.id !== 'regions-line' && l.id !== 'countries-line')) map.addLayer(layer, firstSymbol);
+        map.addLayer({
+          id: 'custom-line', type: 'line', source: 'custom',
+          paint: {
+            'line-color': ['case', ['boolean', ['feature-state', 'picked'], false], '#ffd400', '#111'],
+            'line-opacity': ['case', ['boolean', ['feature-state', 'picked'], false], 1, 0.25],
+            // zoom must be the outermost expression
+            'line-width': ['interpolate', ['linear'], ['zoom'],
+              3, ['case', ['boolean', ['feature-state', 'picked'], false], 2.2, 0.3],
+              8, ['case', ['boolean', ['feature-state', 'picked'], false], 2.2, 0.5]],
+          },
+        }, firstSymbol);
+        // Outline of picked hand-drawn / reshaped regions
+        map.addSource('picked', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        map.addLayer({ id: 'picked-line', type: 'line', source: 'picked', paint: {
+          // yellow for regions picked in the admin, dark like a selected district on the public map
+          'line-color': ['case', ['==', ['get', 'sel'], 1], '#111111', '#ffd400'],
+          'line-width': ['case', ['==', ['get', 'sel'], 1], 2.5, 2.4] } });
+        // Front lines: drawn by curators, labelled with the war's name
+        map.addSource('fronts', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        map.addLayer({ id: 'fronts-casing', type: 'line', source: 'fronts', layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#ffffff', 'line-opacity': 0.85,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 3, 3.5, 8, 7] } });
+        map.addLayer({ id: 'fronts-line', type: 'line', source: 'fronts', layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': ['coalesce', ['get', 'color'], '#d7191c'],
+            'line-width': ['interpolate', ['linear'], ['zoom'], 3, 2, 8, 4] } });
+        // labels get their own source: while fonts load, a symbol layer holds back the tiles of its whole source
+        map.addSource('front-labels', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        map.addLayer({ id: 'fronts-label', type: 'symbol', source: 'front-labels', minzoom: 4,
+          layout: { 'symbol-placement': 'line', 'text-field': ['get', 'war_name'], 'text-font': ['Noto Sans Bold'],
+            'text-size': 12, 'text-offset': [0, -1.1], 'symbol-spacing': 400 },
+          paint: { 'text-color': ['coalesce', ['get', 'color'], '#d7191c'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } });
+        // Polygon being drawn
+        map.addSource('draw', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        map.addLayer({ id: 'draw-fill', type: 'fill', source: 'draw', filter: ['==', ['geometry-type'], 'Polygon'],
+          paint: { 'fill-color': '#ffd400', 'fill-opacity': 0.25 } });
+        map.addLayer({ id: 'draw-line', type: 'line', source: 'draw',
+          paint: { 'line-color': '#ffd400', 'line-width': 2.5, 'line-dasharray': [2, 1] } });
+        map.addLayer({ id: 'draw-points', type: 'circle', source: 'draw', filter: ['==', ['geometry-type'], 'Point'],
+          paint: { 'circle-radius': 5, 'circle-color': '#ffd400', 'circle-stroke-color': '#111', 'circle-stroke-width': 1.5 } });
+        map.addSource('country-labels', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        map.addLayer(labelLayer);
+        setMapReady(true);
+      });
+      map.on('styleimagemissing', (e) => {
+        if (e.id.startsWith('hatch-') && !map.hasImage(e.id)) map.addImage(e.id, hatchImage('#444444'));
+      });
+    });
+    return () => map?.remove();
+    // The map is created once; language and type changes are applied below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const allianceMembers = useMemo(() => {
+    const a = state?.alliances.find((x) => x.id === alliance);
+    return a ? new Set(a.members) : null;
+  }, [state, alliance]);
+
+  const overrideBySid = useMemo(
+    () => Object.fromEntries((state?.overrides ?? []).map((o) => [o.sid, o])),
+    [state],
+  );
+
+  // Apply state to the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !state) return;
+    const owner = ownerExpr(state.overrides);
+    const controller = controllerExpr(state.overrides);
+    const colors = countryColors(state.countries, allianceMembers);
+    const custom = state.custom ?? [];
+    for (const code of new Set([...state.overrides.map((o) => o.controller), ...custom.map((c) => c.controller)])) {
+      const id = `hatch-${code}`;
+      const img = hatchImage(colors[code] ?? '#444444');
+      if (map.hasImage(id)) map.updateImage(id, img); else map.addImage(id, img);
+    }
+    map.setPaintProperty('sectors-fill', 'fill-color', colorExpr(owner, colors));
+    map.setFilter('sectors-occupied', ['!=', owner, controller]);
+    map.setPaintProperty('sectors-occupied', 'fill-pattern', ['concat', 'hatch-', controller]);
+    // Districts reshaped by a drawing are hidden in the tiles and drawn from their new shape instead
+    const shapes = state.shapes ?? {};
+    const hidden = Object.keys(shapes);
+    const notHidden = hidden.length ? ['!', ['in', ['get', 'sid'], ['literal', hidden]]] : true;
+    // While fills are opaque the old tile stays under its new shape: that fills the hairline seams between
+    // the shape and the (simplified) neighbouring tiles. With see-through fills it would darken the area.
+    map.setFilter('sectors-fill', mapType === 'political' ? true : notHidden);
+    for (const id of ['sectors-line', 'sectors-selected']) map.setFilter(id, notHidden);
+    map.setFilter('countries-line', borderFilter(state.overrides, hidden));
+    map.setFilter('sectors-occupied', ['all', ['!=', owner, controller], notHidden]);
+    const feats = [];
+    for (const [sid, sh] of Object.entries(shapes)) {
+      if (!sh.geometry) continue;
+      const o = overrideBySid[sid];
+      feats.push({ type: 'Feature', geometry: sh.geometry, properties: {
+        sid, kind: 'sector', name: sh.name, rid: sh.rid, iso: sh.iso,
+        owner: o?.owner ?? sh.iso, controller: o?.controller ?? o?.owner ?? sh.iso } });
+    }
+    for (const c of custom) {
+      feats.push({ type: 'Feature', geometry: c.geometry, properties: {
+        sid: String(c.id), kind: 'custom', name: c.name ?? 'Нова територія', iso: c.owner, owner: c.owner, controller: c.controller } });
+    }
+    map.getSource('custom').setData({ type: 'FeatureCollection', features: feats });
+    map.setPaintProperty('custom-fill', 'fill-color', colorExpr(['get', 'owner'], colors));
+    map.setPaintProperty('shapes-fill', 'fill-color', colorExpr(['get', 'owner'], colors));
+    map.setPaintProperty('custom-edge', 'line-color', colorExpr(['get', 'owner'], colors));
+    map.setPaintProperty('shapes-edge', 'line-color', colorExpr(['get', 'owner'], colors));
+    const bordersKey = JSON.stringify(custom.map((c) => [c.id, c.owner, JSON.stringify(c.geometry).length]));
+    if (bordersKey !== bordersKeyRef.current) {
+      bordersKeyRef.current = bordersKey;
+      map.getSource('custom-borders').setData(ownerOutlines(custom));
+    }
+    // a country keeps its label only while it still holds territory
+    const count = { ...(state.counts ?? {}) };
+    for (const o of state.overrides) {
+      const orig = o.orig ?? o.owner;
+      if (o.owner !== orig) { count[orig] = (count[orig] ?? 0) - 1; count[o.owner] = (count[o.owner] ?? 0) + 1; }
+    }
+    for (const c of custom) count[c.owner] = (count[c.owner] ?? 0) + 1;
+    const active = Object.fromEntries(Object.entries(state.countries)
+      .filter(([code, c]) => c.is_active !== false && (state.counts ? (count[code] ?? 0) > 0 : true)));
+    map.getSource('country-labels').setData(labelsGeoJSON(active, lang));
+    const frontsData = { type: 'FeatureCollection', features: (state.fronts ?? []).map((f) => ({
+      type: 'Feature', geometry: f.geometry, properties: { id: String(f.id), war_name: f.war_name ?? '', color: f.color || '#d7191c' } })) };
+    const frontsKey = JSON.stringify(frontsData);
+    if (frontsKey !== frontsKeyRef.current) {
+      frontsKeyRef.current = frontsKey;
+      map.getSource('fronts').setData(frontsData);
+      map.getSource('front-labels').setData(frontsData);
+    }
+  }, [state, mapReady, allianceMembers, lang, overrideBySid, mapType]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && mapReady) applyMapType(map, mapType);
+    try { localStorage.setItem('mapType', mapType); } catch {}
+  }, [mapType, mapReady]);
+
+  // roads, railways and their labels from the base map
+  useEffect(() => {
+    try { localStorage.setItem('roads', roads ? 'on' : 'off'); } catch {}
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    for (const l of map.getStyle().layers) {
+      if (['transportation', 'transportation_name'].includes(l['source-layer'])) {
+        map.setLayoutProperty(l.id, 'visibility', roads ? 'visible' : 'none');
+      }
+    }
+  }, [roads, mapReady]);
+
+  // Language of base map labels
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && mapReady) setLabelLanguage(map.getStyle().layers, lang, map);
+    saveLang(lang);
+    document.documentElement.lang = lang;
+  }, [lang, mapReady]);
+
+  const select = useCallback((sid) => {
+    const map = mapRef.current;
+    if (selectedRef.current) map.setFeatureState({ source: 'politds', sourceLayer: 'sectors', id: selectedRef.current }, { selected: false });
+    selectedRef.current = sid;
+    if (sid) map.setFeatureState({ source: 'politds', sourceLayer: 'sectors', id: sid }, { selected: true });
+  }, []);
+
+  const setPicked = useCallback((sid, info, on) => {
+    const map = mapRef.current;
+    const prev = pickedRef.current.get(sid);
+    const overlay = (info ?? prev)?.overlay;
+    if (on) pickedRef.current.set(sid, info); else pickedRef.current.delete(sid);
+    if (overlay) map.setFeatureState({ source: 'custom', id: sid }, { picked: on });
+    else map.setFeatureState({ source: 'politds', sourceLayer: 'sectors', id: sid }, { picked: on });
+  }, []);
+
+  const clearPicked = useCallback(() => {
+    for (const sid of [...pickedRef.current.keys()]) setPicked(sid, null, false);
+    setPickedVersion((v) => v + 1);
+  }, [setPicked]);
+
+  const pickRegion = useCallback((rid, at) => {
+    const list = regionSectorsRef.current?.[rid];
+    if (list) {
+      for (const [sid, sname, iso] of list) {
+        if (!pickedRef.current.has(sid)) setPicked(sid, { sid, name: sname, rid, iso, at }, true);
+      }
+    } else {
+      const map = mapRef.current;
+      for (const f of map.querySourceFeatures('politds', { sourceLayer: 'sectors', filter: ['==', ['get', 'rid'], rid] })) {
+        const p = f.properties;
+        if (!pickedRef.current.has(p.sid)) setPicked(p.sid, { sid: p.sid, name: p.name, rid: p.rid, iso: p.iso }, true);
+      }
+    }
+    setPickedVersion((v) => v + 1);
+  }, [setPicked]);
+
+  // ---- Drawing a polygon
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const feats = drawCoords.map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: {} }));
+    const line = drawMode === 'line';
+    if (drawCoords.length >= 2) {
+      feats.push({ type: 'Feature', properties: {},
+        geometry: { type: 'LineString', coordinates: drawActive || line ? drawCoords : [...drawCoords, drawCoords[0]] } });
+    }
+    if (!line && drawCoords.length >= 3) {
+      feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...drawCoords, drawCoords[0]]] } });
+    }
+    map.getSource('draw').setData({ type: 'FeatureCollection', features: feats });
+  }, [drawCoords, drawActive, drawMode, mapReady]);
+
+  useEffect(() => {
+    drawActiveRef.current = drawActive;
+    const map = mapRef.current;
+    if (!map) return;
+    if (drawActive) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
+    map.getCanvas().style.cursor = drawActive ? 'crosshair' : '';
+  }, [drawActive]);
+
+  const draw = {
+    active: drawActive,
+    mode: drawMode,
+    finished: !drawActive && drawCoords.length >= (drawMode === 'line' ? 2 : 3),
+    points: drawCoords.length,
+    coords: drawCoords,
+    start: (mode = 'polygon') => { setDrawMode(mode); setDrawCoords([]); setDrawActive(true); },
+    finish: () => setDrawActive(false),
+    undoPoint: () => setDrawCoords((c) => c.slice(0, -1)),
+    reset: () => { setDrawCoords([]); setDrawActive(false); },
+    /** Cut the districts under the drawing; returns the edit to save, or throws with a message. */
+    compute: async ({ owner, controller, name }) => {
+      const map = mapRef.current;
+      const ring = [...drawCoords, drawCoords[0]];
+      const drawn = { type: 'Polygon', coordinates: [ring] };
+      const db = bbox([drawn.coordinates]);
+      // which countries' district files we need: whatever is under the drawing on screen
+      const a = map.project([db[0], db[1]]), b = map.project([db[2], db[3]]);
+      const box = [[Math.min(a.x, b.x) - 30, Math.min(a.y, b.y) - 30], [Math.max(a.x, b.x) + 30, Math.max(a.y, b.y) + 30]];
+      const under = map.queryRenderedFeatures(box, { layers: ['sectors-fill', 'shapes-fill', 'custom-fill'] });
+      // regions under the drawing, plus their neighbours' regions are not needed: scraps only join districts
+      // that touch them, and those are under the drawing's bounding box too
+      const keys = new Set();
+      for (const f of under) {
+        const p = f.properties;
+        if (p.kind === 'custom') continue;
+        keys.add(p.rid || `_${p.iso}`);
+      }
+      const items = [];
+      const near = [db[0] - 0.5, db[1] - 0.5, db[2] + 0.5, db[3] + 0.5];
+      for (const key of keys) {
+        const geo = await loadRegionGeo(key);
+        for (const f of geo.features) {
+          const sid = f.properties.sid;
+          const sh = state.shapes?.[sid];
+          const g = sh ? sh.geometry : f.geometry;
+          if (!g) continue;
+          const mp = toMP(g);
+          if (!hit(bbox(mp), near)) continue;
+          items.push({ key: sid, kind: 'sector', mp, meta: { iso: f.properties.iso, name: f.properties.name, rid: f.properties.rid } });
+        }
+      }
+      for (const c of state.custom ?? []) items.push({ key: c.id, kind: 'custom', mp: toMP(c.geometry) });
+      const res = cutWithPolygon(drawn, items);
+      if (!res.piece) throw new Error('Намальована ділянка не зачіпає жодного району.');
+      const meta = Object.fromEntries(items.map((i) => [i.key, i.meta]));
+      return {
+        name, owner, controller,
+        geometry: fromMP(res.piece),
+        changes: res.changes.map((ch) => ({ key: ch.key, kind: ch.kind, geometry: ch.mp ? fromMP(ch.mp) : null, meta: meta[ch.key] })),
+      };
+    },
+    zoomTo: (geom) => {
+      const pts = geom.type === 'LineString' ? geom.coordinates
+        : (geom.type === 'MultiPolygon' ? geom.coordinates.flat(1) : geom.coordinates).flat(1);
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      mapRef.current.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 80 });
+    },
+  };
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const onClick = (e) => {
+      if (drawActiveRef.current) {
+        setDrawCoords((c) => [...c, [e.lngLat.lng, e.lngLat.lat]]);
+        return;
+      }
+      const over = map.queryRenderedFeatures(e.point, { layers: ['custom-fill', 'shapes-fill'] })[0];
+      const f = over ?? map.queryRenderedFeatures(e.point, { layers: ['sectors-fill'] })[0];
+      if (ADMIN) {
+        if (!f) return;
+        const p = f.properties;
+        if (e.originalEvent.shiftKey && p.rid && !over) { pickRegion(p.rid, [e.lngLat.lng, e.lngLat.lat]); return; }
+        setPicked(p.sid, { sid: p.sid, name: p.name, rid: p.rid, iso: p.iso, overlay: !!over, at: [e.lngLat.lng, e.lngLat.lat] },
+          !pickedRef.current.has(p.sid));
+        setPickedVersion((v) => v + 1);
+        return;
+      }
+      if (over) {
+        select(null);
+        setSelection({ custom: over.properties, sid: over.properties.sid, name: over.properties.name, rid: over.properties.rid });
+        return;
+      }
+      if (!f) { select(null); setSelection(null); return; }
+      const sid = f.properties.sid;
+      select(sid);
+      setSelection({ sid, name: f.properties.name, rid: f.properties.rid, iso: f.properties.iso });
+    };
+    const onMove = (e) => {
+      if (drawActiveRef.current) return;
+      map.getCanvas().style.cursor = map.queryRenderedFeatures(e.point, { layers: ['sectors-fill'] }).length ? 'pointer' : '';
+    };
+    const onDbl = (e) => {
+      if (!drawActiveRef.current) return;
+      e.preventDefault();
+      // the second click of a double click already added a point; drop the duplicate
+      setDrawCoords((c) => (c.length > 1 ? c.slice(0, -1) : c));
+      setDrawActive(false);
+    };
+    const onKey = (e) => { if (e.key === 'Escape' && drawActiveRef.current) { setDrawCoords([]); setDrawActive(false); } };
+    map.on('click', onClick);
+    map.on('mousemove', onMove);
+    map.on('dblclick', onDbl);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      map.off('click', onClick); map.off('mousemove', onMove); map.off('dblclick', onDbl);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mapReady, select, setPicked, pickRegion]);
+
+  const pickedInfo = useMemo(() => [...pickedRef.current.values()].map((p) => {
+    const piece = state?.custom?.find((c) => String(c.id) === String(p.sid));
+    if (piece) return { ...p, owner: piece.owner, controller: piece.controller };
+    const o = overrideBySid[p.sid];
+    const owner = o?.owner ?? p.iso;
+    return { ...p, owner, controller: o?.controller ?? owner };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [pickedVersion, overrideBySid, state]);
+
+  // yellow outline for picked regions that come from the overlay (tile districts use feature-state)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !state) return;
+    const feats = [];
+    const overlayGeom = (sid) => state.custom?.find((c) => String(c.id) === String(sid))?.geometry
+      ?? state.shapes?.[sid]?.geometry;
+    for (const p of pickedRef.current.values()) {
+      if (!p?.overlay) continue;
+      const g = overlayGeom(p.sid);
+      if (g) feats.push({ type: 'Feature', geometry: g, properties: {} });
+    }
+    // a hand-drawn or reshaped district clicked on the public map
+    if (selection?.custom) {
+      const g = overlayGeom(selection.sid);
+      if (g) feats.push({ type: 'Feature', geometry: g, properties: { sel: 1 } });
+    }
+    map.getSource('picked').setData({ type: 'FeatureCollection', features: feats });
+  }, [pickedVersion, state, mapReady, selection]);
+
+  const close = () => { select(null); setSelection(null); };
+
+  let info = null;
+  if (selection && state) {
+    const o = selection.custom ?? overrideBySid[selection.sid];
+    const ownerCode = o?.owner ?? selection.iso;
+    const controllerCode = o?.controller ?? ownerCode;
+    info = {
+      sector: selection.name,
+      region: state.regions[selection.rid],
+      owner: state.countries[ownerCode] ?? { code: ownerCode, name_uk: ownerCode, name_en: ownerCode },
+      controller: controllerCode !== ownerCode ? state.countries[controllerCode] ?? { code: controllerCode } : null,
+    };
+  }
+
+  return (
+    <div className={`app${ADMIN ? ' is-admin' : ''}`}>
+      <div ref={container} className="map" />
+      <header className="toolbar">
+        <div className="brand">
+          <strong>{t.title}</strong>
+          <span>{ADMIN ? 'Адмінка' : t.subtitle}</span>
+        </div>
+        <select value={alliance} onChange={(e) => setAlliance(e.target.value)} aria-label={t.alliance}>
+          <option value="">{t.allAlliances}</option>
+          {state?.alliances.map((a) => (
+            <option key={a.id} value={a.id}>{lang === 'en' ? a.name_en : a.name_uk}</option>
+          ))}
+        </select>
+        <select className="maptype" value={mapType} onChange={(e) => setMapType(e.target.value)} aria-label={t.mapType}>
+          <option value="political">{t.typePolitical}</option>
+          <option value="relief">{t.typeRelief}</option>
+          <option value="satellite">{t.typeSatellite}</option>
+        </select>
+        <button className={`roads${roads ? ' on' : ''}`} onClick={() => setRoads((r) => !r)} title={t.roadsHint}
+          aria-pressed={roads} aria-label={t.roadsHint}>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M8 3 4 21M16 3l4 18" />
+            <path d="M12 4v3M12 10.5v3M12 17v3" strokeWidth="1.6" />
+            {!roads && <path d="M3 3l18 18" stroke="#e5484d" strokeWidth="2.2" />}
+          </svg>
+        </button>
+        <div className="lang" role="group">
+          {['uk', 'en'].map((l) => (
+            <button key={l} className={l === lang ? 'on' : ''} onClick={() => setLang(l)}>{l === 'uk' ? 'UA' : 'EN'}</button>
+          ))}
+        </div>
+      </header>
+      {!mapReady && <div className="loading">{t.loading}</div>}
+      {loadError && <div className="load-error">{loadError}</div>}
+      {!ADMIN && info && <InfoPanel info={info} countries={state.countries} lang={lang} t={t} onClose={close} />}
+      {ADMIN && state && mapReady && (
+        <Admin state={state} picked={pickedRef.current} pickedInfo={pickedInfo} lang={lang}
+          onClearPicked={clearPicked} onPickRegion={pickRegion} onChanged={reload} draw={draw} />
+      )}
+    </div>
+  );
+}

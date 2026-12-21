@@ -1,0 +1,27 @@
+{
+  "_comment": "Changes to the real-world starting map. Sector and region names are as in geoBoundaries (English).",
+  "new_countries": {
+    "PMR": { "name_uk": "Придністров'я", "name_en": "Transnistria", "population": 340000, "gdp_musd": 1200 }
+  },
+  "owner_changes": [
+    { "iso": "MDA", "sectors": ["Transnistria", "Bender"], "to": "PMR" }
+  ],
+  "occupied": [
+    {
+      "_comment": "Approximate line at district level. Put an exact polygon into pipeline/occupation.geojson to cut districts precisely.",
+      "owner": "UKR",
+      "controller": "RUS",
+      "regions": ["Autonomous Republic of Crimea", "Sevastopol", "Luhansk Oblast"],
+      "sectors": {
+        "Donetsk Oblast": ["Amvrosiivka", "Boikivske", "Manhush", "Nikolske", "Novoazovsk", "Starobesheve", "Shakhtarsk",
+                           "Volnovakha", "Yasynuvata", "Marinka", "Bakhmut", "Velyka Novosilka"],
+        "Zaporizhia Oblast": ["Berdiansk", "Bilmak", "Chernihivka", "Kamianka Dniprovska", "Melitopol", "Mykhailivka",
+                              "Pryazovske", "Prymorsk", "Rozivka", "Tokmak", "Vasylivka", "Vesele", "Yakymivka",
+                              "Polohy", "Velyka Bilozerka"],
+        "Kherson Oblast": ["Henichesk", "Chaplynka", "Kalanchak", "Skadovsk", "Holo Prystan", "Oleshky", "Novotroitske",
+                           "Ivanivka", "Nyzhni Sirohozy", "Hornostaivka", "Kakhovka", "Verkhniy Rohackyk", "Velyka Lepetkya"]
+      }
+    }
+  ],
+  "split": { "max_km2": 40000, "target_km2": 20000, "max_parts": 60 }
+}

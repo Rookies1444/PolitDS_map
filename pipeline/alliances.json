@@ -1,0 +1,26 @@
+{
+  "_comment": "Starting alliances for the wipe. Membership reflects the real world as of the end of 2024; admins should check it before the wipe.",
+  "alliances": [
+    {
+      "id": "nato",
+      "name_uk": "НАТО",
+      "name_en": "NATO",
+      "color": "#1f4e9c",
+      "members": ["ALB", "BEL", "BGR", "CAN", "HRV", "CZE", "DNK", "EST", "FIN", "FRA", "DEU", "GRC", "HUN", "ISL", "ITA", "LVA", "LTU", "LUX", "MNE", "NLD", "MKD", "NOR", "POL", "PRT", "ROU", "SVK", "SVN", "ESP", "SWE", "TUR", "GBR", "USA"]
+    },
+    {
+      "id": "eu",
+      "name_uk": "Європейський Союз",
+      "name_en": "European Union",
+      "color": "#f2c200",
+      "members": ["AUT", "BEL", "BGR", "HRV", "CYP", "CZE", "DNK", "EST", "FIN", "FRA", "DEU", "GRC", "HUN", "IRL", "ITA", "LVA", "LTU", "LUX", "MLT", "NLD", "POL", "PRT", "ROU", "SVK", "SVN", "ESP", "SWE"]
+    },
+    {
+      "id": "csto",
+      "name_uk": "ОДКБ",
+      "name_en": "CSTO",
+      "color": "#8b1e1e",
+      "members": ["RUS", "BLR", "KAZ", "KGZ", "TJK", "ARM"]
+    }
+  ]
+}

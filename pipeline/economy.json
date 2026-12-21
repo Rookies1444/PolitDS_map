@@ -1,0 +1,1010 @@
+{
+"ABW": {
+"gdp_musd": 4671,
+"population": 110625
+},
+"AFG": {
+"avg_salary": 242,
+"gdp_musd": 19662,
+"population": 43844000
+},
+"AGO": {
+"gdp_musd": 152354,
+"population": 38778554
+},
+"AIA": {
+"population": 16010
+},
+"ALB": {
+"avg_salary": 832,
+"gdp_musd": 33333,
+"population": 2335930
+},
+"AND": {
+"avg_salary": 2781,
+"gdp_musd": 4879,
+"population": 90271
+},
+"ARE": {
+"avg_salary": 3470,
+"gdp_musd": 621546,
+"population": 12063953
+},
+"ARG": {
+"avg_salary": 694,
+"gdp_musd": 688378,
+"population": 46466688
+},
+"ARM": {
+"avg_salary": 731,
+"gdp_musd": 31873,
+"population": 3103900
+},
+"ASM": {
+"population": 49710
+},
+"ATG": {
+"gdp_musd": 2385,
+"population": 106365
+},
+"AUS": {
+"gdp_musd": 2123963,
+"population": 27921150
+},
+"AUT": {
+"avg_salary": 5136,
+"gdp_musd": 623719,
+"population": 9228795
+},
+"AZE": {
+"avg_salary": 549,
+"gdp_musd": 78372,
+"population": 10273450
+},
+"BDI": {
+"gdp_musd": 8137,
+"population": 12332788
+},
+"BEL": {
+"avg_salary": 5327,
+"gdp_musd": 776730,
+"population": 11947050
+},
+"BEN": {
+"gdp_musd": 27786,
+"population": 13551992
+},
+"BFA": {
+"gdp_musd": 32513,
+"population": 24736828
+},
+"BGD": {
+"avg_salary": 243,
+"gdp_musd": 510705,
+"population": 169828911
+},
+"BGR": {
+"avg_salary": 1285,
+"gdp_musd": 148121,
+"population": 6423207
+},
+"BHR": {
+"avg_salary": 1133,
+"gdp_musd": 48849,
+"population": 1603260
+},
+"BHS": {
+"avg_salary": 2042,
+"gdp_musd": 17042,
+"population": 398165
+},
+"BIH": {
+"avg_salary": 1183,
+"gdp_musd": 36771,
+"population": 3402000
+},
+"BLM": {
+"population": 10562
+},
+"BLR": {
+"avg_salary": 700,
+"gdp_musd": 102042,
+"population": 9056080
+},
+"BLZ": {
+"avg_salary": 474,
+"gdp_musd": 3450,
+"population": 418982
+},
+"BMU": {
+"population": 64055
+},
+"BOL": {
+"avg_salary": 397,
+"gdp_musd": 80743,
+"population": 11365333
+},
+"BRA": {
+"avg_salary": 490,
+"gdp_musd": 2635912,
+"population": 214211951
+},
+"BRB": {
+"gdp_musd": 8483,
+"population": 261692
+},
+"BRN": {
+"avg_salary": 1708,
+"gdp_musd": 16863,
+"population": 458600
+},
+"BTN": {
+"avg_salary": 467,
+"gdp_musd": 3856,
+"population": 790718
+},
+"BWA": {
+"gdp_musd": 21937,
+"population": 2515633
+},
+"CAF": {
+"gdp_musd": 3492,
+"population": 6470307
+},
+"CAN": {
+"avg_salary": 5057,
+"gdp_musd": 2507340,
+"population": 41798407
+},
+"CHE": {
+"avg_salary": 9166,
+"gdp_musd": 1146911,
+"population": 9154896
+},
+"CHL": {
+"avg_salary": 987,
+"gdp_musd": 407850,
+"population": 20150948
+},
+"CHN": {
+"avg_salary": 1586,
+"gdp_musd": 20851593,
+"population": 1404890000
+},
+"CIV": {
+"gdp_musd": 112115,
+"population": 33293101
+},
+"CMR": {
+"gdp_musd": 65135,
+"population": 29442327
+},
+"COD": {
+"gdp_musd": 123406,
+"population": 116452162
+},
+"COG": {
+"gdp_musd": 17028,
+"population": 6142180
+},
+"COK": {
+"population": 15040
+},
+"COL": {
+"avg_salary": 345,
+"gdp_musd": 539530,
+"population": 53399171
+},
+"COM": {
+"gdp_musd": 1814,
+"population": 944388
+},
+"CPV": {
+"gdp_musd": 3448,
+"population": 491233
+},
+"CRI": {
+"avg_salary": 964,
+"gdp_musd": 109931,
+"population": 5217296
+},
+"CUB": {
+"population": 9434593
+},
+"CUW": {
+"population": 158006
+},
+"CYM": {
+"population": 90577
+},
+"CYP": {
+"avg_salary": 2690,
+"gdp_musd": 45171,
+"population": 996600
+},
+"CZE": {
+"avg_salary": 2044,
+"gdp_musd": 432597,
+"population": 10903655
+},
+"DEU": {
+"avg_salary": 4531,
+"gdp_musd": 5452858,
+"population": 83298787
+},
+"DJI": {
+"gdp_musd": 4725,
+"population": 1066809
+},
+"DMA": {
+"avg_salary": 432,
+"gdp_musd": 791,
+"population": 65395
+},
+"DNK": {
+"avg_salary": 6361,
+"gdp_musd": 503772,
+"population": 6044001
+},
+"DOM": {
+"avg_salary": 615,
+"gdp_musd": 136148,
+"population": 10771504
+},
+"DZA": {
+"gdp_musd": 317173,
+"population": 47400000
+},
+"ECU": {
+"avg_salary": 514,
+"gdp_musd": 138194,
+"population": 18243816
+},
+"EGY": {
+"gdp_musd": 429645,
+"population": 108613296
+},
+"ERI": {
+"gdp_musd": 1982,
+"population": 3682669
+},
+"ESH": {
+"population": 610813
+},
+"ESP": {
+"avg_salary": 2979,
+"gdp_musd": 2091222,
+"population": 49935642
+},
+"EST": {
+"avg_salary": 2143,
+"gdp_musd": 51634,
+"population": 1360745
+},
+"ETH": {
+"gdp_musd": 121527,
+"population": 111652998
+},
+"FIN": {
+"avg_salary": 4419,
+"gdp_musd": 337669,
+"population": 5664010
+},
+"FJI": {
+"gdp_musd": 6352,
+"population": 902623
+},
+"FLK": {
+"population": 3662
+},
+"FRA": {
+"avg_salary": 4049,
+"gdp_musd": 3596094,
+"population": 69081996
+},
+"FRO": {
+"population": 55616
+},
+"FSM": {
+"gdp_musd": 521,
+"population": 75817
+},
+"GAB": {
+"gdp_musd": 23363,
+"population": 2469296
+},
+"GBR": {
+"avg_salary": 4772,
+"gdp_musd": 4264794,
+"population": 69487000
+},
+"GEO": {
+"avg_salary": 757,
+"gdp_musd": 42716,
+"population": 3941100
+},
+"GGY": {
+"population": 64781
+},
+"GHA": {
+"gdp_musd": 118293,
+"population": 34378768
+},
+"GIB": {
+"population": 38196
+},
+"GIN": {
+"gdp_musd": 29930,
+"population": 17521167
+},
+"GMB": {
+"gdp_musd": 2792,
+"population": 2422712
+},
+"GNB": {
+"gdp_musd": 2985,
+"population": 1890252
+},
+"GNQ": {
+"gdp_musd": 13722,
+"population": 1727151
+},
+"GRC": {
+"avg_salary": 1665,
+"gdp_musd": 307554,
+"population": 10372335
+},
+"GRD": {
+"gdp_musd": 1483,
+"population": 109021
+},
+"GRL": {
+"avg_salary": 4259,
+"population": 56945
+},
+"GTM": {
+"avg_salary": 491,
+"gdp_musd": 128886,
+"population": 18312373
+},
+"GUM": {
+"population": 153836
+},
+"GUY": {
+"avg_salary": 430,
+"gdp_musd": 33961,
+"population": 956044
+},
+"HKG": {
+"avg_salary": 2704,
+"gdp_musd": 450138,
+"population": 7518300
+},
+"HND": {
+"gdp_musd": 41505,
+"population": 10186738
+},
+"HRV": {
+"avg_salary": 1970,
+"gdp_musd": 116574,
+"population": 3874993
+},
+"HTI": {
+"gdp_musd": 39180,
+"population": 11867032
+},
+"HUN": {
+"avg_salary": 1545,
+"gdp_musd": 271122,
+"population": 9488428
+},
+"IDN": {
+"avg_salary": 194,
+"gdp_musd": 1539872,
+"population": 290125073
+},
+"IMN": {
+"population": 84975
+},
+"IND": {
+"avg_salary": 206,
+"gdp_musd": 4153191,
+"population": 1429404000
+},
+"IRL": {
+"avg_salary": 5012,
+"gdp_musd": 779381,
+"population": 5525600
+},
+"IRN": {
+"avg_salary": 249,
+"gdp_musd": 300293,
+"population": 87134000
+},
+"IRQ": {
+"avg_salary": 568,
+"gdp_musd": 264784,
+"population": 46118793
+},
+"ISL": {
+"avg_salary": 7132,
+"gdp_musd": 43800,
+"population": 397710
+},
+"ISR": {
+"avg_salary": 3637,
+"gdp_musd": 719848,
+"population": 10310300
+},
+"ITA": {
+"avg_salary": 2988,
+"gdp_musd": 2738164,
+"population": 58946570
+},
+"JAM": {
+"avg_salary": 656,
+"gdp_musd": 23028,
+"population": 2774538
+},
+"JEY": {
+"population": 104540
+},
+"JOR": {
+"avg_salary": 767,
+"gdp_musd": 64909,
+"population": 11937000
+},
+"JPN": {
+"avg_salary": 3176,
+"gdp_musd": 4379253,
+"population": 122430000
+},
+"KAZ": {
+"avg_salary": 865,
+"gdp_musd": 360456,
+"population": 20633529
+},
+"KEN": {
+"gdp_musd": 147265,
+"population": 54227015
+},
+"KGZ": {
+"avg_salary": 491,
+"gdp_musd": 23606,
+"population": 7404300
+},
+"KHM": {
+"avg_salary": 336,
+"gdp_musd": 52379,
+"population": 17816143
+},
+"KIR": {
+"gdp_musd": 401,
+"population": 120740
+},
+"KNA": {
+"gdp_musd": 1143,
+"population": 51320
+},
+"KOR": {
+"avg_salary": 3325,
+"gdp_musd": 1931008,
+"population": 51088284
+},
+"KWT": {
+"avg_salary": 2187,
+"gdp_musd": 172920,
+"population": 4691416
+},
+"LAO": {
+"avg_salary": 134,
+"gdp_musd": 18959,
+"population": 7745000
+},
+"LBN": {
+"avg_salary": 470,
+"gdp_musd": 34497,
+"population": 5897467
+},
+"LBR": {
+"gdp_musd": 5642,
+"population": 5248621
+},
+"LBY": {
+"gdp_musd": 52453,
+"population": 7539852
+},
+"LCA": {
+"gdp_musd": 2765,
+"population": 184100
+},
+"LIE": {
+"gdp_musd": 9442,
+"population": 41228
+},
+"LKA": {
+"avg_salary": 199,
+"gdp_musd": 98964,
+"population": 21778000
+},
+"LSO": {
+"gdp_musd": 2972,
+"population": 2116427
+},
+"LTU": {
+"avg_salary": 2592,
+"gdp_musd": 105907,
+"population": 2890874
+},
+"LUX": {
+"avg_salary": 7536,
+"gdp_musd": 110417,
+"population": 690959
+},
+"LVA": {
+"avg_salary": 1823,
+"gdp_musd": 53686,
+"population": 1828600
+},
+"MAC": {
+"gdp_musd": 54228,
+"population": 688000
+},
+"MAF": {
+"population": 31496
+},
+"MAR": {
+"gdp_musd": 194333,
+"population": 37254695
+},
+"MCO": {
+"population": 38857
+},
+"MDA": {
+"avg_salary": 783,
+"gdp_musd": 21889,
+"population": 2365600
+},
+"MDG": {
+"gdp_musd": 21185,
+"population": 32658977
+},
+"MDV": {
+"avg_salary": 920,
+"gdp_musd": 8130,
+"population": 515132
+},
+"MEX": {
+"avg_salary": 661,
+"gdp_musd": 2120855,
+"population": 131231919
+},
+"MHL": {
+"gdp_musd": 342,
+"population": 42418
+},
+"MKD": {
+"avg_salary": 1090,
+"gdp_musd": 21605,
+"population": 1819074
+},
+"MLI": {
+"gdp_musd": 33847,
+"population": 23929000
+},
+"MLT": {
+"avg_salary": 2117,
+"gdp_musd": 30712,
+"population": 588254
+},
+"MMR": {
+"avg_salary": 310,
+"gdp_musd": 83832,
+"population": 51375327
+},
+"MNE": {
+"avg_salary": 1172,
+"gdp_musd": 10227,
+"population": 622902
+},
+"MNG": {
+"avg_salary": 781,
+"gdp_musd": 28450,
+"population": 3591120
+},
+"MNP": {
+"population": 47329
+},
+"MOZ": {
+"gdp_musd": 23275,
+"population": 34958973
+},
+"MRT": {
+"gdp_musd": 14352,
+"population": 4927532
+},
+"MSR": {
+"population": 4386
+},
+"MUS": {
+"gdp_musd": 17119,
+"population": 1240316
+},
+"MWI": {
+"gdp_musd": 18152,
+"population": 21201635
+},
+"MYS": {
+"avg_salary": 908,
+"gdp_musd": 516428,
+"population": 34389400
+},
+"NAM": {
+"gdp_musd": 17314,
+"population": 3022401
+},
+"NCL": {
+"population": 264596
+},
+"NER": {
+"gdp_musd": 24813,
+"population": 27522750
+},
+"NFK": {
+"population": 2188
+},
+"NGA": {
+"gdp_musd": 377365,
+"population": 223800000
+},
+"NIC": {
+"avg_salary": 263,
+"gdp_musd": 24227,
+"population": 6874748
+},
+"NIU": {
+"population": 1681
+},
+"NLD": {
+"avg_salary": 5251,
+"gdp_musd": 1449704,
+"population": 18192693
+},
+"NOR": {
+"avg_salary": 5578,
+"gdp_musd": 599406,
+"population": 5646598
+},
+"NPL": {
+"avg_salary": 240,
+"gdp_musd": 45844,
+"population": 30034040
+},
+"NRU": {
+"gdp_musd": 196,
+"population": 11680
+},
+"NZL": {
+"gdp_musd": 278636,
+"population": 5372400
+},
+"OMN": {
+"avg_salary": 2377,
+"gdp_musd": 117176,
+"population": 5454352
+},
+"PAK": {
+"avg_salary": 158,
+"gdp_musd": 407786,
+"population": 241499431
+},
+"PAN": {
+"avg_salary": 802,
+"gdp_musd": 95024,
+"population": 4064780
+},
+"PCN": {
+"population": 35
+},
+"PER": {
+"avg_salary": 373,
+"gdp_musd": 380900,
+"population": 34157732
+},
+"PHL": {
+"avg_salary": 376,
+"gdp_musd": 512222,
+"population": 114849400
+},
+"PLW": {
+"gdp_musd": 377,
+"population": 16733
+},
+"PMR": {
+"population": 367776
+},
+"PNG": {
+"gdp_musd": 34403,
+"population": 10185363
+},
+"POL": {
+"avg_salary": 1918,
+"gdp_musd": 1134248,
+"population": 37212000
+},
+"PRI": {
+"avg_salary": 2535,
+"gdp_musd": 129012,
+"population": 3184835
+},
+"PRK": {
+"avg_salary": 10,
+"population": 25950000
+},
+"PRT": {
+"avg_salary": 2089,
+"gdp_musd": 380637,
+"population": 11424031
+},
+"PRY": {
+"avg_salary": 332,
+"gdp_musd": 60542,
+"population": 6109644
+},
+"PSE": {
+"gdp_musd": 16017,
+"population": 5557096
+},
+"PYF": {
+"population": 279500
+},
+"QAT": {
+"avg_salary": 3411,
+"gdp_musd": 217416,
+"population": 3370611
+},
+"ROU": {
+"avg_salary": 1850,
+"gdp_musd": 480834,
+"population": 19041322
+},
+"RUS": {
+"avg_salary": 1428,
+"gdp_musd": 2656452,
+"population": 146028325
+},
+"RWA": {
+"gdp_musd": 17336,
+"population": 14418145
+},
+"SAU": {
+"avg_salary": 1478,
+"gdp_musd": 1388676,
+"population": 35300280
+},
+"SDN": {
+"gdp_musd": 44688,
+"population": 53282719
+},
+"SEN": {
+"gdp_musd": 40469,
+"population": 19575061
+},
+"SGP": {
+"avg_salary": 5106,
+"gdp_musd": 659572,
+"population": 6208500
+},
+"SHN": {
+"population": 5651
+},
+"SLB": {
+"gdp_musd": 1836,
+"population": 750325
+},
+"SLE": {
+"gdp_musd": 8270,
+"population": 9270700
+},
+"SLV": {
+"avg_salary": 500,
+"gdp_musd": 39838,
+"population": 6029976
+},
+"SMR": {
+"gdp_musd": 2417,
+"population": 34151
+},
+"SOM": {
+"gdp_musd": 14174,
+"population": 20305907
+},
+"SPM": {
+"population": 5819
+},
+"SRB": {
+"avg_salary": 1251,
+"gdp_musd": 112025,
+"population": 6532019
+},
+"SSD": {
+"gdp_musd": 6069,
+"population": 15786898
+},
+"STP": {
+"gdp_musd": 1161,
+"population": 209607
+},
+"SUR": {
+"avg_salary": 273,
+"gdp_musd": 5908,
+"population": 616500
+},
+"SVK": {
+"avg_salary": 1837,
+"gdp_musd": 168897,
+"population": 5403009
+},
+"SVN": {
+"avg_salary": 3347,
+"gdp_musd": 86732,
+"population": 2138751
+},
+"SWE": {
+"avg_salary": 4177,
+"gdp_musd": 760481,
+"population": 10621725
+},
+"SWZ": {
+"gdp_musd": 5792,
+"population": 1235549
+},
+"SXM": {
+"population": 42449
+},
+"SYC": {
+"gdp_musd": 2251,
+"population": 123565
+},
+"SYR": {
+"avg_salary": 52,
+"gdp_musd": 60043,
+"population": 26472497
+},
+"TCA": {
+"population": 52299
+},
+"TCD": {
+"gdp_musd": 25628,
+"population": 20031602
+},
+"TGO": {
+"gdp_musd": 13437,
+"population": 8095498
+},
+"THA": {
+"avg_salary": 480,
+"gdp_musd": 579996,
+"population": 70250751
+},
+"TJK": {
+"avg_salary": 214,
+"gdp_musd": 20418,
+"population": 10721000
+},
+"TKM": {
+"avg_salary": 881,
+"gdp_musd": 83065,
+"population": 7057841
+},
+"TLS": {
+"avg_salary": 175,
+"gdp_musd": 2170,
+"population": 1409452
+},
+"TON": {
+"gdp_musd": 716,
+"population": 100179
+},
+"TTO": {
+"gdp_musd": 26836,
+"population": 1367764
+},
+"TUN": {
+"gdp_musd": 60745,
+"population": 11992843
+},
+"TUR": {
+"avg_salary": 1362,
+"gdp_musd": 1640223,
+"population": 86092168
+},
+"TUV": {
+"gdp_musd": 65,
+"population": 10643
+},
+"TWN": {
+"avg_salary": 2122,
+"gdp_musd": 976719,
+"population": 23204000
+},
+"TZA": {
+"gdp_musd": 94889,
+"population": 70038850
+},
+"UGA": {
+"gdp_musd": 73370,
+"population": 45905417
+},
+"UKR": {
+"avg_salary": 535,
+"gdp_musd": 225337,
+"population": 28500000
+},
+"URY": {
+"avg_salary": 1034,
+"gdp_musd": 96092,
+"population": 3480601
+},
+"USA": {
+"avg_salary": 6911,
+"gdp_musd": 32383920,
+"population": 341784857
+},
+"UZB": {
+"avg_salary": 348,
+"gdp_musd": 181502,
+"population": 39047321
+},
+"VAT": {
+"population": 882
+},
+"VCT": {
+"gdp_musd": 1236,
+"population": 109296
+},
+"VEN": {
+"avg_salary": 217,
+"gdp_musd": 111303,
+"population": 28633711
+},
+"VGB": {
+"population": 39471
+},
+"VIR": {
+"population": 87146
+},
+"VNM": {
+"avg_salary": 355,
+"gdp_musd": 527266,
+"population": 102300000
+},
+"VUT": {
+"gdp_musd": 1396,
+"population": 343320
+},
+"WLF": {
+"population": 11620
+},
+"WSM": {
+"gdp_musd": 1376,
+"population": 205557
+},
+"YEM": {
+"avg_salary": 529,
+"gdp_musd": 7435,
+"population": 32684503
+},
+"ZAF": {
+"gdp_musd": 479964,
+"population": 63522380
+},
+"ZMB": {
+"gdp_musd": 41243,
+"population": 23003214
+},
+"ZWE": {
+"gdp_musd": 56713,
+"population": 16175966
+}
+}

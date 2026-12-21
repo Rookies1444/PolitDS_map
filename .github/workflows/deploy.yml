@@ -1,0 +1,75 @@
+name: Build and deploy map
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install map tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tippecanoe
+          python3 -m pip install --break-system-packages shapely
+          npm install -g mapshaper
+
+      # The raw boundary files are a few GB; keep them between runs.
+      - uses: actions/cache@v4
+        with:
+          path: pipeline/raw
+          key: boundaries-v3
+
+      # Tiles only change when the pipeline changes.
+      - uses: actions/cache@v4
+        id: tiles
+        with:
+          path: |
+            web/public/data/sectors.pmtiles
+            web/public/data/geo
+          key: tiles-${{ hashFiles('pipeline/**') }}
+
+      - name: Build tiles
+        if: steps.tiles.outputs.cache-hit != 'true'
+        run: bash pipeline/build.sh
+
+      - name: Build site
+        working-directory: web
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_TILES_URL: ${{ vars.VITE_TILES_URL }}
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

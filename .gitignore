@@ -1,6 +1,16 @@
-﻿node_modules/
+node_modules/
 .env
+.env.local
 __pycache__/
 venv/
 .venv/
 .vscode/
+
+# Build output
+web/dist/
+pipeline/raw/
+pipeline/out/
+# Built by pipeline/build.sh (about 175 MB) - created in CI, not stored in git
+web/public/data/sectors.pmtiles
+# Exact district shapes for the admin's border drawing (~400 MB), also built in CI
+web/public/data/geo/

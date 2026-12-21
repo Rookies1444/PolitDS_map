@@ -1,0 +1,236 @@
+India;1429404000
+China;1404890000
+United States;341784857
+Indonesia;290125073
+Pakistan;241499431
+Nigeria;223800000
+Brazil;214211951
+Bangladesh;169828911
+Russia;146028325
+Mexico;131231919
+Japan;122430000
+Democratic Republic of the Congo;116452162
+Philippines;114849400
+Ethiopia;111652998
+Egypt;108613296
+Vietnam;102300000
+Iran;87134000
+Turkey;86092168
+Germany;83298787
+Thailand;70250751
+Tanzania;70038850
+United Kingdom;69487000
+France;69081996
+South Africa;63522380
+Italy;58946570
+Kenya;54227015
+Colombia;53399171
+Sudan;53282719
+Myanmar;51375327
+South Korea;51088284
+Spain;49935642
+Algeria;47400000
+Argentina;46466688
+Iraq;46118793
+Uganda;45905417
+Afghanistan;43844000
+Canada;41798407
+Uzbekistan;39047321
+Angola;38778554
+Morocco;37254695
+Poland;37212000
+Saudi Arabia;35300280
+Mozambique;34958973
+Malaysia;34389400
+Ghana;34378768
+Peru;34157732
+Ivory Coast;33293101
+Yemen;32684503
+Madagascar;32658977
+Nepal;30034040
+Cameroon;29442327
+Venezuela;28633711
+Ukraine;28500000
+Australia;27921150
+Niger;27522750
+Syria;26472497
+North Korea;25950000
+Burkina Faso;24736828
+Mali;23929000
+Taiwan;23204000
+Zambia;23003214
+Sri Lanka;21778000
+Malawi;21201635
+Kazakhstan;20633529
+Somalia;20305907
+Chile;20150948
+Chad;20031602
+Senegal;19575061
+Romania;19041322
+Guatemala;18312373
+Ecuador;18243816
+Netherlands;18192693
+Cambodia;17816143
+Guinea;17521167
+Zimbabwe;16175966
+South Sudan;15786898
+Rwanda;14418145
+Benin;13551992
+Burundi;12332788
+United Arab Emirates;12063953
+Tunisia;11992843
+Belgium;11947050
+Jordan;11937000
+Haiti;11867032
+Portugal;11424031
+Bolivia;11365333
+Czech Republic;10903655
+Dominican Republic;10771504
+Tajikistan;10721000
+Sweden;10621725
+Greece;10372335
+Israel;10310300
+Azerbaijan;10273450
+Honduras;10186738
+Papua New Guinea;10185363
+Hungary;9488428
+Cuba;9434593
+Sierra Leone;9270700
+Austria;9228795
+Switzerland;9154896
+Belarus;9056080
+Togo;8095498
+Laos;7745000
+Libya;7539852
+Hong Kong;7518300
+Kyrgyzstan;7404300
+Turkmenistan;7057841
+Nicaragua;6874748
+Serbia;6532019
+Central African Republic;6470307
+Bulgaria;6423207
+Singapore;6208500
+Republic of the Congo;6142180
+Paraguay;6109644
+Denmark;6044001
+El Salvador;6029976
+Lebanon;5897467
+Finland;5664010
+Norway;5646598
+Palestine;5557096
+Ireland;5525600
+Oman;5454352
+Slovakia;5403009
+New Zealand;5372400
+Liberia;5248621
+Costa Rica;5217296
+Mauritania;4927532
+Kuwait;4691416
+Panama;4064780
+Georgia;3941100
+Croatia;3874993
+Eritrea;3682669
+Mongolia;3591120
+Uruguay;3480601
+Bosnia and Herzegovina;3402000
+Qatar;3370611
+Puerto Rico;3184835
+Armenia;3103900
+Namibia;3022401
+Lithuania;2890874
+Jamaica;2774538
+Botswana;2515633
+Gabon;2469296
+Gambia;2422712
+Moldova;2365600
+Albania;2335930
+Slovenia;2138751
+Lesotho;2116427
+Guinea-Bissau;1890252
+Latvia;1828600
+North Macedonia;1819074
+Equatorial Guinea;1727151
+Bahrain;1603260
+Kosovo;1582322
+Timor-Leste;1409452
+Trinidad and Tobago;1367764
+Estonia;1360745
+Mauritius;1240316
+Eswatini;1235549
+Djibouti;1066809
+Cyprus;996600
+Guyana;956044
+Comoros;944388
+Fiji;902623
+Bhutan;790718
+Solomon Islands;750325
+Luxembourg;690959
+Macau;688000
+Montenegro;622902
+Suriname;616500
+Western Sahara;610813
+Malta;588254
+Maldives;515132
+Cape Verde;491233
+Northern Cyprus;476214
+Brunei;458600
+Belize;418982
+Bahamas;398165
+Iceland;397710
+Transnistria;367776
+Vanuatu;343320
+French Polynesia;279500
+New Caledonia;264596
+Barbados;261692
+Abkhazia;244236
+São Tomé and Príncipe;209607
+Samoa;205557
+Saint Lucia;184100
+Curaçao;158006
+Guam;153836
+Seychelles;123565
+Kiribati;120740
+Aruba;110625
+Saint Vincent and the Grenadines;109296
+Grenada;109021
+Antigua and Barbuda;106365
+Jersey;104540
+Tonga;100179
+Cayman Islands;90577
+Andorra;90271
+U.S. Virgin Islands;87146
+Isle of Man;84975
+Micronesia;75817
+Dominica;65395
+Guernsey;64781
+Bermuda;64055
+Greenland;56945
+South Ossetia;56520
+Faroe Islands;55616
+Turks and Caicos Islands;52299
+Saint Kitts and Nevis;51320
+American Samoa;49710
+Northern Mariana Islands;47329
+Sint Maarten;42449
+Marshall Islands;42418
+Liechtenstein;41228
+British Virgin Islands;39471
+Monaco;38857
+Gibraltar;38196
+San Marino;34151
+Saint Martin;31496
+Palau;16733
+Anguilla;16010
+Cook Islands;15040
+Nauru;11680
+Wallis and Futuna;11620
+Tuvalu;10643
+Saint Barthélemy;10562
+Saint Pierre and Miquelon;5819
+Saint Helena, Ascension and Tristan da Cunha;5651
+Montserrat;4386
+Falkland Islands;3662
+Niue;1681
+Vatican City;882
+Norfolk Island;2188
+Pitcairn Islands;35

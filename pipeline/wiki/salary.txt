@@ -1,0 +1,119 @@
+# gross monthly USD: List of countries by average wage (2024)
+Switzerland;9166
+Luxembourg;7536
+Iceland;7132
+United States;6911
+Denmark;6361
+Norway;5578
+Belgium;5327
+Netherlands;5251
+Austria;5136
+Canada;5057
+Ireland;5012
+United Kingdom;4772
+Germany;4531
+Finland;4419
+Sweden;4177
+France;4049
+Israel;3637
+Slovenia;3347
+Italy;2988
+Spain;2979
+Andorra;2781
+Cyprus;2690
+Lithuania;2592
+Estonia;2143
+Malta;2117
+Portugal;2089
+Czech Republic;2044
+Croatia;1970
+Poland;1918
+Romania;1850
+Slovakia;1837
+Latvia;1823
+Greece;1665
+Hungary;1545
+Turkey;1362
+Bulgaria;1285
+Serbia;1251
+Bosnia and Herzegovina;1183
+Montenegro;1172
+North Macedonia;1090
+Kazakhstan;865
+Albania;832
+Moldova;783
+Georgia;757
+Armenia;731
+Belarus;700
+Azerbaijan;549
+Ukraine;535
+Kyrgyzstan;491
+Uzbekistan;348
+Tajikistan;214
+# gross monthly USD: List of Asian countries by average wage
+Afghanistan;242
+Bahrain;1133
+Bangladesh;243
+Bhutan;467
+Brunei;1708
+Cambodia;336
+China;1586
+Timor-Leste;175
+Hong Kong;2704
+Indonesia;194
+Iran;249
+Iraq;568
+Japan;3176
+Jordan;767
+Kuwait;2187
+Malaysia;908
+Laos;134
+Lebanon;470
+Maldives;920
+Mongolia;781
+Myanmar;310
+Nepal;240
+North Korea;10
+Oman;2377
+Pakistan;158
+Philippines;376
+Qatar;3411
+Russia;1428
+Saudi Arabia;1478
+Singapore;5106
+South Korea;3325
+Sri Lanka;199
+Syria;52
+Taiwan;2122
+Thailand;480
+Turkmenistan;881
+United Arab Emirates;3470
+Vietnam;355
+Yemen;529
+India;206
+# net monthly USD: List of American countries by monthly average wage
+Greenland;4259
+Argentina;694
+Bahamas;2042
+Belize;474
+Bolivia;397
+Brazil;490
+Chile;987
+Colombia;345
+Costa Rica;964
+Dominica;432
+Dominican Republic;615
+Ecuador;514
+El Salvador;500
+Guatemala;491
+Guyana;430
+Jamaica;656
+Mexico;661
+Nicaragua;263
+Panama;802
+Paraguay;332
+Peru;373
+Puerto Rico;2535
+Suriname;273
+Uruguay;1034
+Venezuela;217

@@ -1,0 +1,197 @@
+United States;32383920
+China;20851593
+Germany;5452858
+Japan;4379253
+United Kingdom;4264794
+India;4153191
+France;3596094
+Italy;2738164
+Russia;2656452
+Brazil;2635912
+Canada;2507340
+Australia;2123963
+Mexico;2120855
+Spain;2091222
+South Korea;1931008
+Turkey;1640223
+Indonesia;1539872
+Netherlands;1449704
+Saudi Arabia;1388676
+Switzerland;1146911
+Poland;1134248
+Taiwan;976719
+Ireland;779381
+Belgium;776730
+Sweden;760481
+Israel;719848
+Argentina;688378
+Singapore;659572
+Austria;623719
+United Arab Emirates;621546
+Norway;599406
+Thailand;579996
+Colombia;539530
+Vietnam;527266
+Malaysia;516428
+Philippines;512222
+Bangladesh;510705
+Denmark;503772
+Romania;480834
+South Africa;479964
+Hong Kong;450138
+Czech Republic;432597
+Egypt;429645
+Chile;407850
+Pakistan;407786
+Peru;380900
+Portugal;380637
+Nigeria;377365
+Kazakhstan;360456
+Finland;337669
+Algeria;317173
+Greece;307554
+Iran;300293
+New Zealand;278636
+Hungary;271122
+Iraq;264784
+Ukraine;225337
+Qatar;217416
+Morocco;194333
+Uzbekistan;181502
+Kuwait;172920
+Slovakia;168897
+Angola;152354
+Bulgaria;148121
+Kenya;147265
+Ecuador;138194
+Dominican Republic;136148
+Puerto Rico;129012
+Guatemala;128886
+DR Congo;123406
+Ethiopia;121527
+Ghana;118293
+Oman;117176
+Croatia;116574
+Ivory Coast;112115
+Serbia;112025
+Venezuela;111303
+Luxembourg;110417
+Costa Rica;109931
+Sri Lanka;98964
+Lithuania;105907
+Belarus;102042
+Uruguay;96092
+Panama;95024
+Tanzania;94889
+Slovenia;86732
+Myanmar;83832
+Turkmenistan;83065
+Bolivia;80743
+Azerbaijan;78372
+Uganda;73370
+Cameroon;65135
+Jordan;64909
+Tunisia;60745
+Paraguay;60542
+Zimbabwe;56713
+Macau;54228
+Latvia;53686
+Libya;52453
+Cambodia;52379
+Estonia;51634
+Bahrain;48849
+Nepal;45844
+Cyprus;45171
+Sudan;44688
+Iceland;43800
+Georgia;42716
+Honduras;41505
+Zambia;41243
+Senegal;40469
+El Salvador;39838
+Haiti;39180
+Bosnia and Herzegovina;36771
+Lebanon;34497
+Papua New Guinea;34403
+Guyana;33961
+Mali;33847
+Albania;33333
+Burkina Faso;32513
+Armenia;31873
+Malta;30712
+Guinea;29930
+Mongolia;28450
+Benin;27786
+Trinidad and Tobago;26836
+Chad;25628
+Niger;24813
+Nicaragua;24227
+Kyrgyzstan;23606
+Gabon;23363
+Mozambique;23275
+Jamaica;23028
+Botswana;21937
+Moldova;21889
+North Macedonia;21605
+Madagascar;21185
+Tajikistan;20418
+Afghanistan;19662
+Laos;18959
+Malawi;18152
+Rwanda;17336
+Namibia;17314
+Syria;60043
+Palestine;16017
+Mauritius;17119
+Bahamas;17042
+Congo;17028
+Brunei;16863
+Mauritania;14352
+Somalia;14174
+Kosovo;14053
+Equatorial Guinea;13722
+Togo;13437
+Montenegro;10227
+Liechtenstein;9442
+Barbados;8483
+Sierra Leone;8270
+Burundi;8137
+Maldives;8130
+Yemen;7435
+Fiji;6352
+South Sudan;6069
+Suriname;5908
+Eswatini;5792
+Liberia;5642
+Andorra;4879
+Djibouti;4725
+Aruba;4671
+Bhutan;3856
+Central African Republic;3492
+Belize;3450
+Cape Verde;3448
+Guinea-Bissau;2985
+Lesotho;2972
+Gambia;2792
+Saint Lucia;2765
+San Marino;2417
+Antigua and Barbuda;2385
+Seychelles;2251
+Timor-Leste;2170
+Eritrea;1982
+Solomon Islands;1836
+Comoros;1814
+Grenada;1483
+Vanuatu;1396
+Samoa;1376
+Saint Vincent and the Grenadines;1236
+São Tomé and Príncipe;1161
+Saint Kitts and Nevis;1143
+Dominica;791
+Tonga;716
+Federated States of Micronesia;521
+Kiribati;401
+Palau;377
+Marshall Islands;342
+Nauru;196
+Tuvalu;65
