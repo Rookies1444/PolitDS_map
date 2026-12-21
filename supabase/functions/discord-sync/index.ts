@@ -6,13 +6,28 @@
 // Secrets (Supabase -> Edge Functions -> Secrets):
 //   DISCORD_BOT_TOKEN    the bot's token (Discord Developer Portal -> Bot -> Reset Token)
 //   DISCORD_GUILD_ID     the server's ID (right click on the server -> «Копіювати ID сервера»)
-//   DISCORD_PLAYER_ROLE  optional, the name of the players' role; «Країна» by default
+//   DISCORD_PLAYER_ROLE  the players' role: its ID (right click on the role -> «Копіювати ID ролі») or its exact name
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase itself.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 const API = 'https://discord.com/api/v10';
 const MIN_GAP_MS = 30_000; // the function is public: never ask Discord more often than this
-const NICK = /^\s*([A-Za-z]{3})\s*[|｜¦]\s*(.*)$/;
+const NICK = /^\s*([A-Z]{3})\s*[|｜¦│┃/]\s*(.*)$/;
+
+// Nicknames are often decorated: «ʙᴇʟ | Бельгія», «𝐁𝐄𝐋 | ...», or Cyrillic letters that look Latin («ВЕL»).
+// Turn them into plain Latin capitals before reading the country code.
+const LOOKALIKE: Record<string, string> = {
+  А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J', Ѕ: 'S',
+  а: 'A', в: 'B', е: 'E', к: 'K', м: 'M', н: 'H', о: 'O', р: 'P', с: 'C', т: 'T', х: 'X', у: 'Y', і: 'I', ј: 'J', ѕ: 'S',
+  ᴀ: 'A', ʙ: 'B', ᴄ: 'C', ᴅ: 'D', ᴇ: 'E', ꜰ: 'F', ɢ: 'G', ʜ: 'H', ɪ: 'I', ᴊ: 'J', ᴋ: 'K', ʟ: 'L', ᴍ: 'M', ɴ: 'N',
+  ᴏ: 'O', ᴘ: 'P', ǫ: 'Q', ʀ: 'R', ꜱ: 'S', ᴛ: 'T', ᴜ: 'U', ᴠ: 'V', ᴡ: 'W', ʏ: 'Y', ᴢ: 'Z',
+};
+function plain(nick: string) {
+  // NFKC turns 𝐁𝐄𝐋, ＢＥＬ, Ⓑ… into ordinary letters; the table handles the rest
+  const s = nick.normalize('NFKC');
+  const head = [...s.slice(0, 12)].map((ch) => LOOKALIKE[ch] ?? ch).join('').toUpperCase();
+  return head + s.slice(12);
+}
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -51,7 +66,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return reply('ok');
   const token = Deno.env.get('DISCORD_BOT_TOKEN');
   const guild = Deno.env.get('DISCORD_GUILD_ID');
-  const roleName = (Deno.env.get('DISCORD_PLAYER_ROLE') ?? 'Країна').trim();
+  const roleSetting = (Deno.env.get('DISCORD_PLAYER_ROLE') ?? 'Країна').trim();
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
     auth: { persistSession: false },
   });
@@ -72,8 +87,9 @@ Deno.serve(async (req) => {
     if (!token || !guild) throw new Error('Не задані секрети DISCORD_BOT_TOKEN і DISCORD_GUILD_ID.');
 
     const roles: any[] = await discord(`/guilds/${guild}/roles`, token);
-    const role = roles.find((r) => r.name.trim().toLowerCase() === roleName.toLowerCase());
-    if (!role) throw new Error(`На сервері немає ролі «${roleName}».`);
+    const role = roles.find((r) => r.id === roleSetting)
+      ?? roles.find((r) => r.name.trim().toLowerCase() === roleSetting.toLowerCase());
+    if (!role) throw new Error(`На сервері немає ролі «${roleSetting}» (перевір DISCORD_PLAYER_ROLE).`);
 
     // all members, 1000 per request
     const members: any[] = [];
@@ -95,7 +111,7 @@ Deno.serve(async (req) => {
       m.guild_id = guild;
       const person = m.user.global_name || m.user.username;
       const nick = m.nick || m.user.global_name || m.user.username;
-      const match = NICK.exec(nick);
+      const match = NICK.exec(plain(nick));
       const code = match?.[1].toUpperCase();
       if (!code) unmatched.push({ name: person, nick, reason: 'нік не у форматі «SWE | Швеція»' });
       else if (!known.has(code)) unmatched.push({ name: person, nick, reason: `немає країни з кодом ${code}` });
@@ -119,9 +135,24 @@ Deno.serve(async (req) => {
     const gone = (old ?? []).map((p) => p.discord_id).filter((id) => !keep.has(id));
     if (gone.length) await db.from('players').delete().in('discord_id', gone);
 
+    // For checking the setup: which roles do people with a country nickname have?
+    const roleName = Object.fromEntries(roles.map((r) => [r.id, r.name]));
+    const byRole: Record<string, number> = {};
+    let countryNicks = 0;
+    for (const m of members) {
+      if (m.user.bot || !NICK.exec(plain(m.nick || m.user.global_name || m.user.username))) continue;
+      countryNicks++;
+      for (const id of m.roles) byRole[roleName[id] ?? id] = (byRole[roleName[id] ?? id] ?? 0) + 1;
+    }
+    const commonRoles = Object.entries(byRole).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    console.log(JSON.stringify({ role: role.name, countryNicks, commonRoles }));
+
     return await finish({
       ok: true, error: null, members: members.length, players: players.filter((p) => p.confirmed).length,
       removed: gone.length, unmatched,
+    }).then(async (res) => {
+      const body = await res.json();
+      return reply({ ...body, role: role.name, countryNicks, commonRoles });
     });
   } catch (e) {
     return await finish({ ok: false, error: (e as Error).message ?? String(e) }, 500);

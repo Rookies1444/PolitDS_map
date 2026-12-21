@@ -300,3 +300,8 @@ grant select on all tables in schema public to anon, authenticated;
 grant insert, update, delete on all tables in schema public to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 grant execute on function current_discord_id(), staff_role(), is_admin(), is_staff() to anon, authenticated;
+
+-- The Discord bot (Edge Function) works with the service role: new projects give it no table access by themselves
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;

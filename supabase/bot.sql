@@ -18,6 +18,11 @@ drop policy if exists "bot_status staff read" on bot_status;
 create policy "bot_status staff read" on bot_status for select using (is_staff());
 grant select on bot_status to authenticated;
 
+-- The Discord bot (Edge Function) works with the service role: new projects give it no table access by themselves
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
+
 -- the map updates by itself when players change
 do $$
 begin
