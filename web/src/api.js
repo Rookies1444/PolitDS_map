@@ -76,7 +76,8 @@ export function onAuthChange(cb) {
 }
 
 export async function signIn() {
-  await supabase.auth.signInWithOAuth({ provider: 'discord', options: { redirectTo: window.location.origin + window.location.pathname } });
+  await supabase.auth.signInWithOAuth({ provider: 'discord', // Discord drops the «#admin» part of the address, so say «come back to the admin panel» in the query instead
+    options: { redirectTo: window.location.origin + window.location.pathname + '?admin' } });
 }
 
 export async function signOut() {
@@ -390,6 +391,34 @@ export async function removeStaff(discordId, who = 'demo') {
   }
   const { error } = await supabase.from('staff').delete().eq('discord_id', discordId);
   if (error) throw error;
+}
+
+// ---------- Discord bot (players from nicknames) ----------
+/** What the bot found the last time it read the server; null before its first run or in demo mode. */
+export async function loadBotStatus() {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from('bot_status').select('*').eq('id', 1).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+/** All players the bot knows, with their country. */
+export async function loadPlayers() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('players').select('discord_id, display_name, avatar_url, country_code, confirmed').order('country_code');
+  if (error) throw error;
+  return data;
+}
+
+/** Asks the bot to read the server right now instead of waiting for the next 10-minute run. */
+export async function runBotSync() {
+  if (!supabase) throw new Error('Бот працює лише з підключеною базою.');
+  const { data, error } = await supabase.functions.invoke('discord-sync', { body: {} });
+  if (error) {
+    const body = await error.context?.json?.().catch(() => null);
+    throw new Error(body?.error || error.message);
+  }
+  return data;
 }
 
 // ---------- First fill of an empty database ----------

@@ -34,9 +34,10 @@ export function finishSignIn() {
     } catch (e) {
       problem = e.message ?? String(e);
     }
-    if (q.get('code') || err || h.get('access_token')) {
-      // drop the one-time code / tokens from the address bar
-      const clean = window.location.pathname + (window.location.hash === '#admin' ? '#admin' : '');
+    if (q.get('code') || err || h.get('access_token') || q.has('admin')) {
+      // drop the one-time code / tokens from the address bar, stay in the admin panel
+      const admin = window.location.hash === '#admin' || q.has('admin');
+      const clean = window.location.pathname + (admin ? '#admin' : '');
       window.history.replaceState(null, '', clean);
     }
     if (problem) console.warn('Discord sign-in failed:', problem);
@@ -66,6 +67,7 @@ async function offlineState(counts, withLocalEdits = true) {
 }
 
 export async function loadState() {
+  finishSignIn(); // also on the map page: keep a sign-in that came back here
   const counts = await countsPromise;
   if (!supabase) return offlineState(counts);
   const [countries, overrides, alliances, members, regions, players, custom, shapes, fronts] = await Promise.all([
@@ -145,6 +147,7 @@ export function subscribe(onChangeNow) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'sector_shapes' }, onChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'front_lines' }, onChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'alliances' }, onChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'players' }, onChange)
     .subscribe();
   return () => supabase.removeChannel(channel);
 }

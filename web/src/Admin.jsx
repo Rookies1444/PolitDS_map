@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   whoAmI, onAuthChange, signIn, signOut, updateSectors, updateCountry, setOverlord, saveAlliance, deleteAlliance, createCountry, loadLog, uploadFlag, seedStatus, seedDatabase,
-  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, undo, exportLocal, clearLocal, applyDraw,
+  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, undo, exportLocal, clearLocal, applyDraw,
 } from './api.js';
 import Flag from './Flag.jsx';
 
@@ -732,7 +732,65 @@ function PeopleTab({ me, who, notify }) {
           })}
         </ul>
       )}
+      <BotSection notify={notify} />
     </div>
+  );
+}
+
+/** Players the Discord bot read from nicknames («SWE | Швеція») of people with the role «Країна». */
+function BotSection({ notify }) {
+  const [status, setStatus] = useState(null);
+  const [players, setPlayers] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const refresh = () => Promise.all([loadBotStatus(), loadPlayers()])
+    .then(([s, p]) => { setStatus(s); setPlayers(p); }).catch(() => {});
+  useEffect(() => { refresh(); }, []);
+  const when = (t) => (t ? new Date(t).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' }) : '-');
+  const sync = async () => {
+    setBusy(true);
+    try {
+      const r = await runBotSync();
+      await refresh();
+      if (r?.skipped) notify('Бот щойно оновлювався, спробуй за пів хвилини');
+      else notify(`Бот оновив гравців: ${r?.players ?? 0}`);
+    } catch (e) {
+      await refresh();
+      notify(`Бот не зміг оновити: ${e.message ?? e}`, 'error');
+    } finally { setBusy(false); }
+  };
+  const confirmed = players.filter((p) => p.confirmed);
+  return (
+    <>
+      <h3>Гравці з Discord</h3>
+      <p className="muted">
+        Бот раз на 10 хвилин дивиться, у кого на сервері є роль «Країна», і бере країну з ніку: «SWE | Швеція» → Швеція.
+        Країни без гравця на карті позначені як NPC.
+      </p>
+      {status ? (
+        <p className={status.ok === false ? 'error' : 'muted'}>
+          Останнє оновлення: {when(status.finished_at)}
+          {status.ok === false ? `. Помилка: ${status.error}` : `. Гравців: ${status.players ?? 0}`}
+        </p>
+      ) : <p className="muted">Бот ще жодного разу не запускався.</p>}
+      <button disabled={busy} onClick={sync}>{busy ? 'Оновлюю…' : 'Оновити зараз'}</button>
+      {status?.unmatched?.length > 0 && (
+        <>
+          <p className="muted">Бот не зрозумів ці ніки (треба формат «SWE | Швеція» з кодом країни з адмінки):</p>
+          <ul className="log">
+            {status.unmatched.map((u, i) => (
+              <li key={i}><strong>{u.nick}</strong> <span className="muted">({u.name}) - {u.reason}</span></li>
+            ))}
+          </ul>
+        </>
+      )}
+      {confirmed.length > 0 && (
+        <ul className="log">
+          {confirmed.map((p) => (
+            <li key={p.discord_id}><strong>{p.country_code}</strong> - {p.display_name}</li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 

@@ -19,7 +19,8 @@ const TILES_URL = import.meta.env.VITE_TILES_URL
   || new URL(`${import.meta.env.BASE_URL}data/sectors.pmtiles`, window.location.href).href;
 
 // The admin panel opens at <site>/admin (or <site>/#admin).
-const ADMIN = /\/admin\/?$/.test(window.location.pathname) || window.location.hash === '#admin';
+const ADMIN = /\/admin\/?$/.test(window.location.pathname) || window.location.hash === '#admin'
+  || new URLSearchParams(window.location.search).has('admin'); // back from the Discord sign-in
 
 function loadMapType() {
   try { return localStorage.getItem('mapType') || 'political'; } catch { return 'political'; }
