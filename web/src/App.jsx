@@ -75,7 +75,9 @@ export default function App() {
         style,
         center: [25, 45],
         zoom: 2.3,
+        minZoom: 1.3, // further out the whole world is smaller than the screen
         maxZoom: 12,
+        renderWorldCopies: false, // one world only: the copies to the left and right loaded every tile twice
         attributionControl: { compact: true },
         dragRotate: false,
         pitchWithRotate: false,
