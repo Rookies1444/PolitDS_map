@@ -183,8 +183,16 @@ export async function updateCountry(code, patch, who = 'demo') {
     return;
   }
   const { label, ...columns } = patch; // label is stored as label_lng / label_lat in the database
-  const { error } = await supabase.from('countries').upsert({ code, ...columns });
+  // An upsert would be checked as a whole new row (name required) even for a country that exists,
+  // so change an existing country with an update and only make a new one with an insert.
+  const { data: changed, error } = await supabase.from('countries').update(columns).eq('code', code).select('code');
   if (error) throw error;
+  if (changed.length) return;
+  if (!columns.name_uk && !columns.name_en) {
+    throw new Error(`Країни ${code} вже немає в базі (можливо, її видалив вайп). Онови сторінку.`);
+  }
+  const { error: insertError } = await supabase.from('countries').insert({ code, ...columns });
+  if (insertError) throw insertError;
 }
 
 export async function loadLog() {
