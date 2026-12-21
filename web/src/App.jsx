@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import { Protocol } from 'pmtiles';
+import { createTileLoader } from './tiles.js';
 import { STRINGS, loadLang, saveLang } from './i18n.js';
 import { loadState, subscribe } from './state.js';
 import {
@@ -12,11 +12,11 @@ import InfoPanel from './InfoPanel.jsx';
 import { loadRegionGeo, cutWithPolygon, toMP, fromMP, bbox, hit, ownerOutlines } from './geoedit.js';
 import Admin from './Admin.jsx';
 
-const protocol = new Protocol();
-maplibregl.addProtocol('pmtiles', protocol.tile);
 
 const TILES_URL = import.meta.env.VITE_TILES_URL
   || new URL(`${import.meta.env.BASE_URL}data/sectors.pmtiles`, window.location.href).href;
+const tileLoader = createTileLoader(TILES_URL); // keeps and prefetches tiles, see tiles.js
+maplibregl.addProtocol('pmtiles', tileLoader.protocol);
 
 // The admin panel opens at <site>/admin (or <site>/#admin).
 const ADMIN = /\/admin\/?$/.test(window.location.pathname) || window.location.hash === '#admin'
@@ -75,9 +75,9 @@ export default function App() {
         style,
         center: [25, 45],
         zoom: 2.3,
-        minZoom: 1.3, // further out the whole world is smaller than the screen
+        minZoom: 1,
         maxZoom: 12,
-        renderWorldCopies: false, // one world only: the copies to the left and right loaded every tile twice
+        maxTileCacheZoomLevels: 12, // keep drawn tiles of many zooms, so zooming back does not redraw them
         attributionControl: { compact: true },
         dragRotate: false,
         pitchWithRotate: false,
@@ -87,6 +87,9 @@ export default function App() {
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
       mapRef.current = map;
       window.__politdsMap = map; // handy for debugging in the browser console
+      // soon after the start: fetch the far zooms of the whole world; after every move: the next zoom on screen
+      map.once('load', () => setTimeout(() => tileLoader.prefetchWorld(), 1500));
+      map.on('moveend', () => tileLoader.prefetchNextZoom(map));
       map.on('load', () => {
         const layers = map.getStyle().layers;
         // Our colours cover the base map's land, parks and towns (no white spots), but stay under
