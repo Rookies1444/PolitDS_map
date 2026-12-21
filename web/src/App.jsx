@@ -154,6 +154,8 @@ export default function App() {
             id: 'water-over', type: 'fill', source: water.source, 'source-layer': 'water',
             filter: water.filter ?? true, paint: { 'fill-color': WATER },
           }, beforeId);
+          // country borders and coasts go over that water, or the water cuts the coast line into dashes
+          for (const id of ['countries-line', 'custom-borders']) map.moveLayer(id, beforeId);
         }
         for (const layer of lines.filter((l) => l.id !== 'regions-line' && l.id !== 'countries-line')) map.addLayer(layer, firstSymbol);
         map.addLayer({
