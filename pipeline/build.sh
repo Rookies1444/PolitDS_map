@@ -30,9 +30,12 @@ python3 "$ROOT/pipeline/breakaway.py" "$OUT"   # Kosovo, Northern Cyprus, Abkhaz
 python3 "$ROOT/pipeline/seed_json.py" "$OUT"  # districts for filling the database from the admin panel
 
 echo "5/5 Tiles"
+python3 "$ROOT/pipeline/lod.py" "$OUT"   # leave tiny districts and border bits out of far zooms
 tippecanoe -q -o "$ROOT/web/public/data/sectors.pmtiles" --force \
   -Z0 -z10 --low-detail=10 --no-tile-size-limit --no-feature-limit --no-tiny-polygon-reduction \
   --detect-shared-borders --simplification=6 --simplification-at-maximum-zoom=1.5 -x ctrl \
+  -J "$OUT/lod_filter.json" \
+  -L'{"file":"'"$OUT"'/countries.geojson","layer":"countries"}' \
   -L'{"file":"'"$OUT"'/sectors.geojson","layer":"sectors"}' \
   -L'{"file":"'"$OUT"'/regions.geojson","layer":"regions"}' \
   -L'{"file":"'"$OUT"'/edges.geojson","layer":"edges"}'

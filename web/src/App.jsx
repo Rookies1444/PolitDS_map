@@ -114,7 +114,8 @@ export default function App() {
           promoteId: { sectors: 'sid', regions: 'rid' },
           attribution: 'Boundaries: geoBoundaries (CC BY 4.0), Natural Earth',
         });
-        const [fill, occupied, ...lines] = sectorLayers(['get', 'iso'], ['get', 'iso'], {});
+        const [under, fill, occupied, ...lines] = sectorLayers(['get', 'iso'], ['get', 'iso'], {});
+        map.addLayer(under, 'relief');
         map.addLayer(fill, 'relief');
         map.addLayer(occupied, 'relief');
         // Districts reshaped by a drawing (kind 'sector') sit with the other districts, under the borders;
@@ -226,6 +227,7 @@ export default function App() {
       if (map.hasImage(id)) map.updateImage(id, img); else map.addImage(id, img);
     }
     map.setPaintProperty('sectors-fill', 'fill-color', colorExpr(owner, colors));
+    map.setPaintProperty('countries-fill', 'fill-color', colorExpr(['get', 'iso'], colors));
     map.setFilter('sectors-occupied', ['!=', owner, controller]);
     map.setPaintProperty('sectors-occupied', 'fill-pattern', ['concat', 'hatch-', controller]);
     // Districts reshaped by a drawing are hidden in the tiles and drawn from their new shape instead

@@ -23,6 +23,8 @@ export function applyMapType(map, type) {
   const t = MAP_TYPES[type] ?? MAP_TYPES.political;
   if (map.getLayer('satellite')) map.setLayoutProperty('satellite', 'visibility', t.satellite ? 'visible' : 'none');
   map.setPaintProperty('sectors-fill', 'fill-opacity', t.fill);
+  // the country layer under the districts only fills tiny gaps; with see-through fills it would darken the map
+  if (map.getLayer('countries-fill')) map.setPaintProperty('countries-fill', 'fill-opacity', t.fill >= 1 ? 1 : 0);
   map.setPaintProperty('sectors-occupied', 'fill-opacity', Math.min(1, t.fill + 0.2));
   for (const id of ['custom-fill', 'shapes-fill']) if (map.getLayer(id)) map.setPaintProperty(id, 'fill-opacity', t.fill);
   for (const id of ['custom-occupied', 'shapes-occupied']) {
@@ -142,6 +144,16 @@ export function hatchImage(color) {
 
 export function sectorLayers(owner, controller, colors) {
   return [
+    {
+      // Zoomed out, districts smaller than a few pixels are left out of the tiles (pipeline/lod.py):
+      // the whole country is drawn under them in its starting colour, so there are no holes.
+      id: 'countries-fill',
+      type: 'fill',
+      source: 'politds',
+      'source-layer': 'countries',
+      maxzoom: 9,
+      paint: { 'fill-color': colorExpr(['get', 'iso'], colors), 'fill-opacity': 1 },
+    },
     {
       id: 'sectors-fill',
       type: 'fill',
