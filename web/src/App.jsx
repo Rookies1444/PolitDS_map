@@ -26,6 +26,69 @@ function loadMapType() {
   try { return localStorage.getItem('mapType') || 'political'; } catch { return 'political'; }
 }
 
+/**
+ * The outline of a country's hand-drawn regions is drawn as a border, but where such a region touches the
+ * same country's ordinary districts it is not a border at all (it would cut the country in two). For the part
+ * on screen, look a few pixels to each side of the outline and leave out the pieces with the same owner on
+ * both sides. Runs after the map has drawn (it reads what is on screen).
+ */
+let trimTimer = null;
+function trimBorders(map, outlines, overrideBySid) {
+  clearTimeout(trimTimer);
+  if (!outlines?.features.length) return;
+  trimTimer = setTimeout(() => {
+    if (!map.areTilesLoaded()) { map.once('idle', () => trimBorders(map, outlines, overrideBySid)); return; }
+    const layers = ['custom-fill', 'shapes-fill', 'sectors-fill'].filter((id) => map.getLayer(id));
+    const canvas = map.getCanvas();
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    const ownerAt = (x, y) => {
+      if (x < 0 || y < 0 || x > W || y > H) return undefined;
+      const f = map.queryRenderedFeatures([x, y], { layers })[0];
+      if (!f) return null; // sea
+      const p = f.properties;
+      if (f.layer.id === 'sectors-fill') return overrideBySid[p.sid]?.owner ?? p.iso;
+      return p.owner;
+    };
+    const STEP = 6, SIDE = 3; // pixels
+    const features = outlines.features.map((feat) => {
+      const keep = [];
+      for (const ring of feat.geometry.coordinates) {
+        let run = [];
+        let left = 0; // pixels until the next look to the sides
+        let border = true;
+        for (let i = 0; i < ring.length; i++) {
+          const pt = map.project(ring[i]);
+          if (i > 0) {
+            const prev = map.project(ring[i - 1]);
+            const dx = pt.x - prev.x, dy = pt.y - prev.y;
+            const len = Math.hypot(dx, dy);
+            left -= len;
+            const onScreen = (pt.x >= 0 && pt.x <= W && pt.y >= 0 && pt.y <= H) || (prev.x >= 0 && prev.x <= W && prev.y >= 0 && prev.y <= H);
+            if (!onScreen) border = true; // off screen: keep, it is trimmed when it comes into view
+            else if (left <= 0 && len > 0) {
+              left = STEP;
+              const mx = (pt.x + prev.x) / 2, my = (pt.y + prev.y) / 2;
+              const nx = (-dy / len) * SIDE, ny = (dx / len) * SIDE;
+              const a = ownerAt(mx + nx, my + ny), b = ownerAt(mx - nx, my - ny);
+              border = !(a && a === b);
+            }
+            if (border) {
+              if (!run.length) run.push(ring[i - 1]);
+              run.push(ring[i]);
+            } else if (run.length) {
+              if (run.length > 1) keep.push(run);
+              run = [];
+            }
+          }
+        }
+        if (run.length > 1) keep.push(run);
+      }
+      return { ...feat, geometry: { type: 'MultiLineString', coordinates: keep } };
+    });
+    map.getSource('custom-borders')?.setData({ type: 'FeatureCollection', features });
+  }, 250);
+}
+
 export default function App() {
   const container = useRef(null);
   const mapRef = useRef(null);
@@ -47,6 +110,8 @@ export default function App() {
   const regionSectorsRef = useRef(null);
   const frontsKeyRef = useRef('');
   const bordersKeyRef = useRef('');
+  const outlinesRef = useRef(null); // full outlines of hand-drawn regions, before trimming
+  const trimRef = useRef(null);     // re-trims them for the part of the world on screen
   const t = STRINGS[lang];
 
   const reload = useCallback(
@@ -90,6 +155,7 @@ export default function App() {
       // soon after the start: fetch the far zooms of the whole world; after every move: the next zoom on screen
       map.once('load', () => setTimeout(() => tileLoader.prefetchWorld(), 1500));
       map.on('moveend', () => tileLoader.prefetchNextZoom(map));
+      map.on('moveend', () => trimRef.current?.());
       map.on('load', () => {
         const layers = map.getStyle().layers;
         // Our colours cover the base map's land, parks and towns (no white spots), but stay under
@@ -152,10 +218,9 @@ export default function App() {
         if (water) {
           map.addLayer({
             id: 'water-over', type: 'fill', source: water.source, 'source-layer': 'water',
-            filter: water.filter ?? true, paint: { 'fill-color': WATER },
+            // lakes and rivers only: the sea along the coast would cut the coast line into dashes
+            filter: ['all', water.filter ?? true, ['!=', ['get', 'class'], 'ocean']], paint: { 'fill-color': WATER },
           }, beforeId);
-          // country borders and coasts go over that water, or the water cuts the coast line into dashes
-          for (const id of ['countries-line', 'custom-borders']) map.moveLayer(id, beforeId);
         }
         for (const layer of lines.filter((l) => l.id !== 'regions-line' && l.id !== 'countries-line')) map.addLayer(layer, firstSymbol);
         map.addLayer({
@@ -267,8 +332,11 @@ export default function App() {
     const bordersKey = JSON.stringify(custom.map((c) => [c.id, c.owner, JSON.stringify(c.geometry).length]));
     if (bordersKey !== bordersKeyRef.current) {
       bordersKeyRef.current = bordersKey;
-      map.getSource('custom-borders').setData(ownerOutlines(custom));
+      outlinesRef.current = ownerOutlines(custom);
+      map.getSource('custom-borders').setData(outlinesRef.current);
     }
+    trimRef.current = () => trimBorders(map, outlinesRef.current, overrideBySid);
+    trimRef.current();
     // a country keeps its label only while it still holds territory
     const count = { ...(state.counts ?? {}) };
     for (const o of state.overrides) {
