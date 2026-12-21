@@ -383,33 +383,95 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
   );
 }
 
+/**
+ * Changes made in one go (a whole region handed over, a war) arrive as many rows: show them as one line
+ * that opens into the list, and only the newest groups until «показати ще».
+ */
+function groupLog(rows) {
+  const groups = [];
+  for (const r of rows) {
+    const g = groups[groups.length - 1];
+    const close = g && g.who === r.who && g.kind === r.kind && Math.abs(new Date(g.at) - new Date(r.at)) < 10_000;
+    if (close) g.items.push(r); else groups.push({ key: r.id, who: r.who, kind: r.kind, at: r.at, items: [r] });
+  }
+  return groups;
+}
+
+/** «Mostyska, Stryi, Zolochiv і ще 6: UKR/UKR → GNR/GNR» for a group of district changes. */
+function groupTitle(g) {
+  if (g.items.length === 1) return g.items[0].text;
+  const parts = g.items.map((r) => r.text.split(': '));
+  const sameChange = parts.every((p) => p.length === 2 && p[1] === parts[0][1]);
+  const names = parts.map((p) => p[0]);
+  const list = names.slice(0, 3).join(', ') + (names.length > 3 ? ` і ще ${names.length - 3}` : '');
+  return sameChange ? `${list}: ${parts[0][1]}` : `${g.items.length} змін: ${list}`;
+}
+
+const LOG_PAGE = 25;
+
 function Log({ onUndo }) {
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState('');
   const [done, setDone] = useState(() => new Set());
+  const [openKeys, setOpenKeys] = useState(() => new Set());
+  const [shown, setShown] = useState(LOG_PAGE);
   const refresh = () => loadLog().then(setRows).catch((e) => setErr(e.message));
   useEffect(() => { refresh(); }, []);
+  const groups = useMemo(() => groupLog(rows ?? []), [rows]);
   if (err) return <p className="error">{err}</p>;
   if (!rows) return <p className="muted">Завантаження…</p>;
   if (!rows.length) return <p className="muted">Змін ще не було.</p>;
+
+  const isUndone = (r) => r.undone || done.has(r.id);
+  const time = (t) => new Date(t).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const undoItems = async (items) => {
+    const todo = items.filter((r) => r.undo && !isUndone(r));
+    if (!todo.length) return;
+    setDone((d) => { const n = new Set(d); for (const r of todo) n.add(r.id); return n; });
+    // district changes are undone together, in one save
+    const sectors = todo.filter((r) => r.kind === 'sectors');
+    if (sectors.length) await onUndo({ ...sectors[0], undo: sectors.flatMap((r) => r.undo) });
+    for (const r of todo.filter((x) => x.kind !== 'sectors')) await onUndo(r);
+    refresh();
+  };
+  const toggle = (key) => setOpenKeys((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+
   return (
-    <ul className="log">
-      {rows.map((r, i) => (
-        <li key={r.id ?? i} className={r.undone || done.has(r.id) ? 'undone' : ''}>
-          <div className="muted">{new Date(r.at).toLocaleString('uk-UA')} · {r.who}</div>
-          <div>{r.text}</div>
-          {r.undone || done.has(r.id)
-            ? <span className="muted">скасовано</span>
-            : r.undo && (
-              <button className="link" onClick={async () => {
-                setDone((d) => new Set(d).add(r.id));
-                await onUndo(r);
-                refresh();
-              }}>скасувати</button>
-            )}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="log compact">
+        {groups.slice(0, shown).map((g) => {
+          const many = g.items.length > 1;
+          const open = openKeys.has(g.key);
+          const allUndone = g.items.every(isUndone);
+          const canUndo = g.items.some((r) => r.undo && !isUndone(r));
+          return (
+            <li key={g.key} className={allUndone ? 'undone' : ''}>
+              <div className="log-head" onClick={many ? () => toggle(g.key) : undefined} role={many ? 'button' : undefined}>
+                <span className="muted">{time(g.at)} · {g.who}</span>
+                {many && <span className="count">{open ? '▾' : '▸'} {g.items.length}</span>}
+              </div>
+              <div>{groupTitle(g)}</div>
+              {allUndone ? <span className="muted">скасовано</span> : canUndo && (
+                <button className="link" onClick={() => undoItems(g.items)}>{many ? 'скасувати все' : 'скасувати'}</button>
+              )}
+              {many && open && (
+                <ul className="log-items">
+                  {g.items.map((r) => (
+                    <li key={r.id} className={isUndone(r) ? 'undone' : ''}>
+                      {r.text}
+                      {!isUndone(r) && r.undo && <button className="link" onClick={() => undoItems([r])}>скасувати</button>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {groups.length > shown && (
+        <button className="link" onClick={() => setShown((n) => n + LOG_PAGE)}>показати ще ({groups.length - shown})</button>
+      )}
+    </>
   );
 }
 

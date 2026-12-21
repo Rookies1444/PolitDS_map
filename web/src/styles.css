@@ -183,6 +183,14 @@ select option { background: #1c2027; color: #f1f3f5; }
 .picker-list img { width: 20px; height: 14px; object-fit: cover; border-radius: 2px; }
 .picker-list .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
 .log li.undone { opacity: 0.55; }
+.log.compact { gap: 4px; }
+.log.compact > li { padding: 6px 8px; }
+.log .log-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.log .log-head[role=button] { cursor: pointer; }
+.log .count { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.log-items { list-style: none; margin: 6px 0 0; padding: 0 0 0 10px; border-left: 2px solid rgba(255, 255, 255, 0.1);
+  display: grid; gap: 3px; font-size: 12px; }
+.log-items li { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .members { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 220px; overflow: auto; }
 .members li { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); }
 .members li .link { margin-left: auto; font-size: 16px; }
