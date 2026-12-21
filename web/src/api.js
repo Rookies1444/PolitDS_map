@@ -521,6 +521,75 @@ async function seedAll(onProgress) {
   return { countries: countries.length, sectors: sectors.length, skipped: skipped.length };
 }
 
+// ---------- New wipe / saved maps ----------
+
+/**
+ * Puts the map back to the start of a wipe. The database first saves the current map (it can be brought back
+ * with restoreSnapshot), then resets the districts and removes drawn regions, reshaped districts and fronts;
+ * the starting drawn regions (Kosovo, Northern Cyprus...) are then sent again.
+ * resetCountries: also remove countries made during the season and reset vassals.
+ */
+export async function wipeMap({ resetCountries }, onProgress = () => {}) {
+  if (!supabase) throw new Error('Новий вайп працює лише з підключеною базою.');
+  const state = await fetch(`${import.meta.env.BASE_URL}data/state.json`).then((r) => r.json());
+  pauseRealtime(true);
+  try {
+    onProgress('Зберігаю поточну карту і скидаю райони', 0, 1);
+    const start = {
+      sectors: state.overrides.map((o) => [o.sid, o.owner, o.controller]),
+      overlords: state.countries.filter((c) => c.overlord).map((c) => ({ code: c.code, overlord: c.overlord })),
+      codes: state.countries.map((c) => c.code),
+    };
+    const { data: snapshot, error } = await supabase.rpc('admin_wipe', { start, reset_countries: !!resetCountries });
+    if (error) throw error;
+    await putStartDrawings(state, onProgress);
+    return { snapshot };
+  } finally {
+    pauseRealtime(false);
+  }
+}
+
+/** Sends the starting drawn regions and reshaped districts; safe to repeat (nothing is doubled). */
+export async function putStartDrawings(state, onProgress = () => {}) {
+  state ??= await fetch(`${import.meta.env.BASE_URL}data/state.json`).then((r) => r.json());
+  const custom = (state.custom ?? []).map((c) => ({ name: c.name, owner: c.owner, controller: c.controller, geometry: c.geometry }));
+  const shapes = Object.entries(state.shapes ?? {}).map(([sid, sh]) => ({ sid, geometry: sh.geometry }));
+  const total = custom.length + shapes.length;
+  let done = 0;
+  for (const [kind, rows, label] of [['custom', custom, 'Стартові намальовані регіони'], ['shapes', shapes, 'Обрізані райони']]) {
+    for (let i = 0; i < rows.length; i += 25) {
+      onProgress(label, done, total);
+      const batch = rows.slice(i, i + 25);
+      let { error } = await supabase.rpc('admin_seed', { kind, rows: batch });
+      if (error) { // one more try after a pause: usually a dropped connection
+        await new Promise((r) => setTimeout(r, 1500));
+        ({ error } = await supabase.rpc('admin_seed', { kind, rows: batch }));
+        if (error) throw error;
+      }
+      done += batch.length;
+    }
+  }
+  onProgress('Готово', total, total);
+}
+
+/** Saved maps (made before every wipe and every restore), newest first. */
+export async function loadSnapshots() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('snapshots').select('id, created_at, note').order('id', { ascending: false }).limit(20);
+  if (error) throw error;
+  return data;
+}
+
+export async function restoreSnapshot(id) {
+  pauseRealtime(true);
+  try {
+    const { error } = await supabase.rpc('admin_restore', { snapshot_id: id });
+    if (error) throw error;
+  } finally {
+    pauseRealtime(false);
+  }
+}
+
 // ---------- Flags ----------
 
 /** Shrinks a picture to flag size (at most 240x160) and returns it as PNG. */

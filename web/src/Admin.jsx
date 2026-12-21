@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   whoAmI, onAuthChange, signIn, signOut, updateSectors, updateCountry, setOverlord, saveAlliance, deleteAlliance, createCountry, loadLog, uploadFlag, seedStatus, seedDatabase,
-  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, undo, exportLocal, clearLocal, applyDraw,
+  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, wipeMap, putStartDrawings, loadSnapshots, restoreSnapshot, undo, exportLocal, clearLocal, applyDraw,
 } from './api.js';
 import Flag from './Flag.jsx';
 
@@ -263,6 +263,7 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
       )}
 
       {tab === 'log' && <Log who={who} onUndo={(entry) => run(() => undo(entry, who), 'Зміну скасовано')} />}
+      {tab === 'log' && isAdmin && !me.demo && <WipeCard onChanged={onChanged} notify={notify} />}
 
       {error && <p className="error">{error}</p>}
       {toast && (
@@ -802,6 +803,108 @@ function districts(n) {
 }
 
 /** Shown to an admin while the connected database is empty or was filled only part of the way. */
+const WIPE_WORD = 'ВАЙП';
+
+/** A new wipe: the whole map back to the start. Saved first, so a wipe pressed by mistake can be undone. */
+function WipeCard({ onChanged, notify }) {
+  const [open, setOpen] = useState(false);
+  const [word, setWord] = useState('');
+  const [resetCountries, setResetCountries] = useState(false);
+  const [progress, setProgress] = useState(null);
+  const [err, setErr] = useState('');
+  const [needDrawings, setNeedDrawings] = useState(false);
+  const [snaps, setSnaps] = useState(null);
+  const refresh = () => loadSnapshots().then(setSnaps).catch(() => setSnaps([]));
+  useEffect(() => { refresh(); }, []);
+  const when = (t) => new Date(t).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
+  const noteName = (n) => (n === 'before wipe' ? 'перед вайпом' : n === 'before restore' ? 'перед відновленням' : n);
+
+  const step = async (fn, okText) => {
+    setErr('');
+    try {
+      await fn();
+      setProgress(null);
+      await onChanged();
+      await refresh();
+      notify(okText);
+    } catch (e) {
+      setProgress(null);
+      setErr(e.message ?? String(e));
+      notify(`Не вдалося: ${e.message ?? e}`, 'error');
+    }
+  };
+  const wipe = () => step(async () => {
+    try {
+      await wipeMap({ resetCountries }, (label, done, total) => setProgress({ label, done, total }));
+      setNeedDrawings(false);
+    } catch (e) {
+      // the districts were reset but the starting drawn regions did not all arrive: offer to send them again
+      setNeedDrawings(true);
+      throw e;
+    }
+    setOpen(false); setWord('');
+  }, 'Новий вайп: карту повернуто до старту. Попередню карту збережено');
+
+  return (
+    <div className="admin-body wipe">
+      <h3>Новий вайп</h3>
+      <p className="muted">
+        Повертає всю карту до старту: райони - стартовим власникам, намальовані регіони, обрізані райони й лінії
+        фронту - як на початку. Перед цим база зберігає поточну карту, і її можна повернути нижче.
+      </p>
+      {!open ? (
+        <button className="danger" onClick={() => setOpen(true)}>Почати новий вайп…</button>
+      ) : (
+        <div className="note">
+          <label className="check">
+            <input type="checkbox" checked={resetCountries} onChange={(e) => setResetCountries(e.target.checked)} />
+            Також видалити країни, створені за сезон, і зняти всі васалітети
+          </label>
+          <label>Щоб підтвердити, напиши <strong>{WIPE_WORD}</strong>
+            <input value={word} onChange={(e) => setWord(e.target.value)} placeholder={WIPE_WORD} autoComplete="off" />
+          </label>
+          {progress ? (
+            <div className="progress">
+              <div style={{ width: `${Math.round((100 * progress.done) / Math.max(1, progress.total))}%` }} />
+              <span>{progress.label}</span>
+            </div>
+          ) : (
+            <div className="actions">
+              <button className="danger" disabled={word.trim().toUpperCase() !== WIPE_WORD} onClick={wipe}>Скинути карту</button>
+              <button onClick={() => { setOpen(false); setWord(''); }}>Скасувати</button>
+            </div>
+          )}
+        </div>
+      )}
+      {needDrawings && !progress && (
+        <button className="primary" onClick={() => step(async () => {
+          await putStartDrawings(null, (label, done, total) => setProgress({ label, done, total }));
+          setNeedDrawings(false);
+        }, 'Стартові регіони дозалито')}>Дозалити стартові регіони</button>
+      )}
+      {err && <p className="error">{err}</p>}
+
+      <h3>Збережені карти</h3>
+      {!snaps ? <p className="muted">Завантаження…</p> : !snaps.length ? <p className="muted">Поки немає.</p> : (
+        <ul className="log">
+          {snaps.map((s) => (
+            <li key={s.id}>
+              <strong>{when(s.created_at)}</strong> <span className="muted">{noteName(s.note)}</span>
+              <div className="actions">
+                <button className="link" disabled={!!progress} onClick={() => {
+                  if (!confirm(`Повернути карту, збережену ${when(s.created_at)}? Поточну карту теж буде збережено.`)) return;
+                  setProgress({ label: 'Повертаю карту', done: 0, total: 1 });
+                  step(() => restoreSnapshot(s.id), 'Карту повернуто');
+                }}>повернути цю карту</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function SeedCard({ onChanged, notify }) {
   const [status, setStatus] = useState(null);
   const [progress, setProgress] = useState(null); // { label, done, total }

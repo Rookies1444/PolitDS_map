@@ -140,6 +140,9 @@ select option { background: #1c2027; color: #f1f3f5; }
 .admin button { cursor: pointer; }
 .admin button:disabled { opacity: 0.45; cursor: default; }
 .admin button.primary { background: var(--accent); border-color: var(--accent); }
+.admin button.danger { background: #8f1d1d; border-color: #b42a2a; color: #fff; }
+.admin button.danger:disabled { opacity: 0.45; }
+.admin .wipe { border-top: 1px solid rgba(255, 255, 255, 0.08); margin-top: 8px; }
 .admin button.link { background: none; border: 0; padding: 0 4px; color: var(--accent); }
 .admin label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
 .admin label.check { display: flex; align-items: center; gap: 8px; }
@@ -195,9 +198,19 @@ select option { background: #1c2027; color: #f1f3f5; }
 
 /* Phone: panel becomes a bottom sheet */
 @media (max-width: 640px) {
+  /* two rows: name and language on top, filters below, so nothing is cut off */
+  .toolbar {
+    display: grid; gap: 6px;
+    grid-template-columns: 1fr 1fr auto;
+    grid-template-areas: "brand brand lang" "ally type roads";
+  }
+  .brand { grid-area: brand; justify-self: start; padding: 6px 10px; }
   .brand span { display: none; }
-  .toolbar select { flex: 1; max-width: none; min-width: 0; }
-  .toolbar select.maptype { max-width: 110px; }
+  .lang { grid-area: lang; margin-left: 0; }
+  .toolbar select { grid-area: ally; width: 100%; max-width: none; min-width: 0; height: 38px; font-size: 13px; padding: 0 8px; }
+  .toolbar select.maptype { grid-area: type; max-width: none; }
+  .toolbar .roads { grid-area: roads; height: 38px; width: 42px; }
+  .lang button { height: 38px; width: 42px; }
   .admin { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%; border-radius: 16px 16px 0 0; }
   .panel {
     top: auto;
@@ -230,7 +243,7 @@ select option { background: #1c2027; color: #f1f3f5; }
 .toast.error { background: #a3262b; }
 .toast span { font-weight: 700; margin-right: 6px; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
-@media (max-width: 640px) { .toast { bottom: auto; top: 64px; } }
+@media (max-width: 640px) { .toast { bottom: auto; top: 104px; } }
 
 /* small flags in lists (picker, alliance members) */
 .mini { width: 20px; height: 14px; object-fit: cover; border-radius: 2px; flex: none; display: inline-block; }
