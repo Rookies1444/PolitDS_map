@@ -52,9 +52,9 @@ begin
     where owner <> orig_owner or controller <> orig_owner;
   update sectors s set owner = r->>1, controller = r->>2, updated_at = now()
     from jsonb_array_elements(start->'sectors') as r where s.sid = r->>0;
-  delete from custom_sectors;
-  delete from sector_shapes;
-  delete from front_lines;
+  delete from custom_sectors where true;  -- «where true»: Supabase refuses a DELETE without WHERE
+  delete from sector_shapes where true;  -- «where true»: Supabase refuses a DELETE without WHERE
+  delete from front_lines where true;  -- «where true»: Supabase refuses a DELETE without WHERE
 
   if reset_countries then
     update countries set overlord = null where overlord is not null;
@@ -95,14 +95,14 @@ begin
   update sectors s set owner = r->>1, controller = r->>2, updated_at = now()
     from jsonb_array_elements(d->'sectors') as r where s.sid = r->>0;
 
-  delete from custom_sectors;
+  delete from custom_sectors where true;  -- «where true»: Supabase refuses a DELETE without WHERE
   insert into custom_sectors (source_sid, geometry, name, note, owner, controller, created_at)
     select source_sid, geometry, name, note, owner, controller, coalesce(created_at, now())
     from jsonb_populate_recordset(null::custom_sectors, d->'custom');
-  delete from sector_shapes;
+  delete from sector_shapes where true;  -- «where true»: Supabase refuses a DELETE without WHERE
   insert into sector_shapes (sid, geometry)
     select sid, geometry from jsonb_populate_recordset(null::sector_shapes, d->'shapes');
-  delete from front_lines;
+  delete from front_lines where true;  -- «where true»: Supabase refuses a DELETE without WHERE
   insert into front_lines (war_name, color, geometry, created_by, created_at)
     select war_name, color, geometry, created_by, coalesce(created_at, now())
     from jsonb_populate_recordset(null::front_lines, d->'fronts');

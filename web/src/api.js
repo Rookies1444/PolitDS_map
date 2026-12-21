@@ -541,8 +541,13 @@ export async function wipeMap({ resetCountries }, onProgress = () => {}) {
       codes: state.countries.map((c) => c.code),
     };
     const { data: snapshot, error } = await supabase.rpc('admin_wipe', { start, reset_countries: !!resetCountries });
-    if (error) throw error;
-    await putStartDrawings(state, onProgress);
+    if (error) throw error; // nothing was changed: the database undoes the whole wipe on an error
+    try {
+      await putStartDrawings(state, onProgress);
+    } catch (e) {
+      e.stage = 'drawings'; // the districts are reset, the starting drawn regions did not all arrive
+      throw e;
+    }
     return { snapshot };
   } finally {
     pauseRealtime(false);

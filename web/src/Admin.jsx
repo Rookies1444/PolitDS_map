@@ -901,7 +901,7 @@ function WipeCard({ onChanged, notify }) {
       setNeedDrawings(false);
     } catch (e) {
       // the districts were reset but the starting drawn regions did not all arrive: offer to send them again
-      setNeedDrawings(true);
+      if (e.stage === 'drawings') setNeedDrawings(true);
       throw e;
     }
     setOpen(false); setWord('');
