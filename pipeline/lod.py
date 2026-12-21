@@ -1,7 +1,7 @@
 """Level of detail: things too small to see when the map is zoomed out still cost download and drawing time.
 Give each feature its first zoom («mz») so the world view loads only what is big enough to see:
 
-- edges (border lines): by their length on the map;
+- edges (border lines): by the length of the whole border they are part of;
 - sectors (districts): by their size; a district left out of a far zoom is under a pixel there, and the
   `countries` layer under the districts fills the gap in the country's colour;
 - regions: only from zoom 3, where their outlines are first drawn.
@@ -61,9 +61,11 @@ def polygon_size(geom):
     return math.sqrt(area)
 
 
-def rewrite(path, fn):
+def rewrite(path, fn, prepare=None):
     with open(path) as f:
         data = json.load(f)
+    if prepare:
+        fn = prepare(data['features'])
     hist = {}
     for feat in data['features']:
         z = fn(feat)
@@ -75,10 +77,24 @@ def rewrite(path, fn):
     print(os.path.basename(path), 'by first zoom:', dict(sorted(hist.items())))
 
 
-def edge_zoom(feat):
-    g = feat['geometry']
-    lines = g['coordinates'] if g['type'] == 'MultiLineString' else [g['coordinates']]
-    return zoom_for(max(line_length(c) for c in lines), EDGE_PX)
+def edge_lengths(features):
+    """A border between two districts (or a district's coast) is often cut into many short pieces.
+    Judge every piece by the whole border it belongs to, so a long coast never turns into a dashed line."""
+    total = {}
+    for feat in features:
+        p = feat['properties']
+        g = feat['geometry']
+        lines = g['coordinates'] if g['type'] == 'MultiLineString' else [g['coordinates']]
+        key = tuple(sorted((p.get('a') or '', p.get('b') or '')))
+        total[key] = total.get(key, 0.0) + sum(line_length(c) for c in lines)
+    return total
+
+
+def edge_zoom_by_border(total):
+    def fn(feat):
+        p = feat['properties']
+        return zoom_for(total[tuple(sorted((p.get('a') or '', p.get('b') or '')))], EDGE_PX)
+    return fn
 
 
 def sector_zoom(feat):
@@ -97,7 +113,7 @@ def write_filter(out):
 
 def main(out):
     write_filter(out)
-    rewrite(os.path.join(out, 'edges.geojson'), edge_zoom)
+    rewrite(os.path.join(out, 'edges.geojson'), None, lambda feats: edge_zoom_by_border(edge_lengths(feats)))
     rewrite(os.path.join(out, 'sectors.geojson'), sector_zoom)
     rewrite(os.path.join(out, 'regions.geojson'), lambda f: REGIONS_FROM)
 
