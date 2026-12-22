@@ -976,13 +976,6 @@ export default function App() {
               </div>
             )}
           </div>
-          {!ADMIN && (
-            <div className="menu-wrap">
-              <button className={`tool${menu === 'support' ? ' open' : ''}`} onClick={() => setMenu((m) => (m === 'support' ? '' : 'support'))}
-                title={t.support} aria-label={t.support} aria-expanded={menu === 'support'}><Icon name="heart" /></button>
-              {menu === 'support' && <Support t={t} />}
-            </div>
-          )}
         </div>
         <div className="lang" role="group" aria-label="Мова / Language">
           {['uk', 'en'].map((l) => (
@@ -1002,6 +995,13 @@ export default function App() {
       {ADMIN && state && mapReady && (
         <Admin state={state} picked={pickedRef.current} pickedInfo={pickedInfo} lang={lang}
           onClearPicked={clearPicked} onPickRegion={pickRegion} onChanged={reload} draw={draw} />
+      )}
+      {!ADMIN && (
+        <div className="support menu-wrap">
+          <button className={menu === 'support' ? 'open' : ''} onClick={() => setMenu((m) => (m === 'support' ? '' : 'support'))}
+            title={t.support} aria-label={t.support} aria-expanded={menu === 'support'}><Icon name="heart" size={17} />{t.supportShort}</button>
+          {menu === 'support' && <Support t={t} />}
+        </div>
       )}
       <AskHost />
     </div>

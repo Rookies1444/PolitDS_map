@@ -87,7 +87,15 @@ select option { background: #1c2027; color: var(--text); }
   display: grid; gap: 2px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: none; text-align: left;
 }
 .shot-menu span { font-size: 12px; color: var(--muted); }
-.support-menu { left: auto; right: 0; padding: 14px; display: grid; gap: 10px; }
+/* apart from the map tools: next to the zoom buttons, on phones in the left corner; country cards cover it */
+.support { position: absolute; z-index: 1; right: 60px; bottom: 44px; }
+.support > button {
+  display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 13px 0 11px; font-size: 14px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.support > button .icon { color: #ff7d8f; }
+.support:has(.menu) { z-index: 4; }
+.support-menu { top: auto; bottom: calc(100% + 8px); left: auto; right: 0; padding: 14px; display: grid; gap: 10px; }
 .support-menu p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .support-menu .qr { display: grid; justify-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .support-menu .qr svg { width: 168px; height: 168px; background: #fff; border-radius: 10px; }
@@ -286,6 +294,7 @@ span.mini.swatch { width: 14px; height: 14px; border-radius: 50%; margin: 0 3px;
 
 /* ---------- Hover: only where there is a mouse ---------- */
 @media (hover: hover) {
+  .support > button:hover { background: var(--raised); }
   .support-menu a:hover { background: var(--accent-hover); }
   .tool:hover:not(:disabled), .lang button:hover:not(.on), .close:hover, .shot-menu button:hover, .load-error button:hover,
   .tabs button:hover:not(.on), .seg button:hover:not(.on, :disabled) { background: rgba(255, 255, 255, 0.09); color: var(--text); }
@@ -315,8 +324,11 @@ span.mini.swatch { width: 14px; height: 14px; border-radius: 50%; margin: 0 3px;
   .select .icon { right: 6px; }
   /* nothing to save yet: give the room to the form */
   .save-bar:has(> .primary:only-child:disabled) { display: none; }
-  .tools { grid-area: tools; justify-self: end; flex-direction: column; margin-bottom: -240px; }
+  .tools { grid-area: tools; justify-self: end; flex-direction: column; margin-bottom: -200px; }
   .tool { width: 42px; height: 42px; }
+  .support { right: auto; left: 10px; bottom: max(10px, env(safe-area-inset-bottom)); }
+  .app:has(.maplibregl-compact-show) .support { display: none; } /* the opened map credits need this place */
+  .support-menu { top: auto; right: auto; left: 0; }
   .support-menu .qr { display: none; } /* a phone cannot scan its own screen: the button opens the jar */
   .menu { top: 0; left: auto; right: calc(100% + 8px); width: min(270px, calc(100vw - 80px)); }
   /* iPhones zoom the page in when a field with smaller text gets the focus */
