@@ -12,7 +12,7 @@ import {
 import InfoPanel from './InfoPanel.jsx';
 import Support from './Support.jsx';
 import { AskHost, CountryPicker, Icon, countryName } from './ui.jsx';
-import { loadRegionGeo, cutWithPolygon, toMP, fromMP, bbox, hit, ownerOutlines, cellAt, stampAlong, splitCells, fillCells, cellRects, cellsToMP, restorePlan } from './geoedit.js';
+import { loadRegionGeo, cutWithPolygon, overlaps, toMP, fromMP, bbox, hit, ownerOutlines, cellAt, stampAlong, splitCells, fillCells, cellRects, cellsToMP, restorePlan } from './geoedit.js';
 import Admin from './Admin.jsx';
 
 
@@ -635,8 +635,16 @@ export default function App() {
       }
       // the country that takes the land keeps its own territory: the drawing is cut along its border
       const taker = controller;
-      const res = cutWithPolygon(drawn, items, { protect: (it) => it.owner === taker && it.controller === taker });
-      if (!res.piece) throw new Error('Намальована ділянка не зачіпає жодного району.');
+      const own = (it) => it.owner === taker && it.controller === taker;
+      // land that is already like this (occupied earlier by the same country) stays in its old region:
+      // the drawing is cut along the old line and only the new land is added
+      const done = (it) => it.owner === owner && it.controller === controller;
+      const res = cutWithPolygon(drawn, items, { protect: (it) => own(it) || done(it), keepShape: (it) => !own(it) });
+      if (!res.piece) {
+        throw new Error(items.some((it) => (own(it) || done(it)) && overlaps(drawn, it.mp))
+          ? 'Нової землі тут немає: уся ця ділянка вже під контролем цієї країни.'
+          : 'Намальована ділянка не зачіпає жодного району.');
+      }
       const meta = Object.fromEntries(items.map((i) => [i.key, i.meta]));
       return {
         name, owner, controller,

@@ -26,6 +26,12 @@ function bbox(mp) {
 }
 const hit = (a, b, m = 0) => a[0] - m <= b[2] && b[0] - m <= a[2] && a[1] - m <= b[3] && b[1] - m <= a[3];
 
+/** Does the drawing cover any part of this land? */
+export function overlaps(drawn, mp) {
+  const D = drawn.type === 'MultiPolygon' ? drawn.coordinates : [drawn.coordinates];
+  return hit(bbox(D), bbox(mp)) && pc.intersection(D, mp).length > 0;
+}
+
 /** Area in km² (good enough for comparing pieces). */
 export function areaKm2(mp) {
   let total = 0;
@@ -88,8 +94,10 @@ function sharedEdge(scrap, neighbourMP) {
  * protect(it): land that must not go into the new region - the own territory of the country that takes it
  * (a curator's drawing that runs over the occupier's own border is cut along that border). Leftover bits
  * between the drawing and such a border go to the new region, so it reaches the border exactly.
+ * keepShape(it): protected land where only bits squeezed in between are taken, so that the drawn line stays
+ * as it is where it leaves an older drawn region.
  */
-export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxScrapKm2 = 600, protect = () => false } = {}) {
+export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxScrapKm2 = 600, protect = () => false, keepShape = () => false } = {}) {
   const D = drawn.type === 'MultiPolygon' ? drawn.coordinates : [drawn.coordinates];
   const db = bbox(D);
   const pieces = [];
@@ -124,8 +132,11 @@ export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxS
   // a scrap squeezed between the new region and a protected border always goes to the new region
   for (const s of scraps) {
     const sb = bbox(s.mp);
-    const atBorder = guarded.some((g) => hit(bbox(g.mp), sb, 1e-3) && sharedEdge(s.mp[0], g.mp) > 0);
-    if (atBorder && sharedEdge(s.mp[0], piece) > 0) { piece = pc.union(piece, s.mp); continue; }
+    const near = guarded.filter((g) => hit(bbox(g.mp), sb, 1e-3));
+    const atPiece = near.length ? sharedEdge(s.mp[0], piece) : 0;
+    const atBorder = near.some((g) => !keepShape(g) && sharedEdge(s.mp[0], g.mp) > 0)
+      || (atPiece > 0 && atPiece + near.reduce((n, g) => n + sharedEdge(s.mp[0], g.mp), 0) >= 0.8 * samplesOf(s.mp[0][0]).length);
+    if (atBorder && atPiece > 0) { piece = pc.union(piece, s.mp); continue; }
     let best = null, bestN = 0;
     for (const [key, it] of cur) {
       if (!it.mp.length || protect(it) || !hit(bbox(it.mp), sb, 1e-3)) continue;
