@@ -149,7 +149,7 @@ export default function App() {
         minZoom: 1,
         maxZoom: 12,
         maxTileCacheZoomLevels: 12, // keep drawn tiles of many zooms, so zooming back does not redraw them
-        attributionControl: { compact: true },
+        attributionControl: { compact: true, customAttribution: 'PolitDS Map by nazyxxs' },
         dragRotate: false,
         pitchWithRotate: false,
         boxZoom: !ADMIN, // Shift + click selects a whole region in the admin panel
@@ -748,7 +748,7 @@ export default function App() {
       <div ref={container} className="map" />
       <header className="toolbar">
         <div className="brand">
-          <strong>{t.title}</strong>
+          <strong>{t.title} <em className="beta" title="Карта ще тестується">beta</em></strong>
           <span>{ADMIN ? 'Адмінка' : t.subtitle}</span>
         </div>
         <select value={alliance} onChange={(e) => setAlliance(e.target.value)} aria-label={t.alliance}>
