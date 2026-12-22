@@ -7,10 +7,10 @@ export const DEM_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrariu
 const NO_OWNER = '#cfcfcf';
 // Sea colour of the server's previous map
 export const WATER = '#4f78b3';
-// Sentinel-2 cloudless 2020 by EOX (CC BY-NC-SA 4.0): free for non-commercial use with attribution.
-export const SATELLITE_TILES = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg';
+// Sentinel-2 cloudless 2016 by EOX (CC BY 4.0). The newer years are for non-commercial use only.
+export const SATELLITE_TILES = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg';
 export const SATELLITE_ATTRIBUTION =
-  '<a href="https://s2maps.eu" target="_blank">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Copernicus Sentinel data 2020)';
+  '<a href="https://s2maps.eu" target="_blank">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 &amp; 2017)';
 
 /** Map types: how strongly the country colours cover what is underneath. */
 export const MAP_TYPES = {

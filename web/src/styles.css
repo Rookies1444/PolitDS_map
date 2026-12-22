@@ -87,6 +87,14 @@ select option { background: #1c2027; color: var(--text); }
   display: grid; gap: 2px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: none; text-align: left;
 }
 .shot-menu span { font-size: 12px; color: var(--muted); }
+.support-menu { left: auto; right: 0; padding: 14px; display: grid; gap: 10px; }
+.support-menu p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.support-menu .qr { display: grid; justify-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.support-menu .qr svg { width: 168px; height: 168px; background: #fff; border-radius: 10px; }
+.support-menu a {
+  display: grid; place-items: center; min-height: 40px; padding: 6px 12px; border-radius: 8px;
+  background: var(--accent); color: #fff; text-decoration: none;
+}
 .find-menu .picker input { width: 100%; height: 38px; padding: 0 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
 .find-menu .picker-list { position: static; margin-top: 6px; border: 0; box-shadow: none; padding: 0; background: none; max-height: min(320px, 45vh); }
 
@@ -278,6 +286,7 @@ span.mini.swatch { width: 14px; height: 14px; border-radius: 50%; margin: 0 3px;
 
 /* ---------- Hover: only where there is a mouse ---------- */
 @media (hover: hover) {
+  .support-menu a:hover { background: var(--accent-hover); }
   .tool:hover:not(:disabled), .lang button:hover:not(.on), .close:hover, .shot-menu button:hover, .load-error button:hover,
   .tabs button:hover:not(.on), .seg button:hover:not(.on, :disabled) { background: rgba(255, 255, 255, 0.09); color: var(--text); }
   .tool.on:hover { background: rgba(76, 127, 230, 0.5) !important; }
@@ -306,8 +315,9 @@ span.mini.swatch { width: 14px; height: 14px; border-radius: 50%; margin: 0 3px;
   .select .icon { right: 6px; }
   /* nothing to save yet: give the room to the form */
   .save-bar:has(> .primary:only-child:disabled) { display: none; }
-  .tools { grid-area: tools; justify-self: end; flex-direction: column; margin-bottom: -200px; }
+  .tools { grid-area: tools; justify-self: end; flex-direction: column; margin-bottom: -240px; }
   .tool { width: 42px; height: 42px; }
+  .support-menu .qr { display: none; } /* a phone cannot scan its own screen: the button opens the jar */
   .menu { top: 0; left: auto; right: calc(100% + 8px); width: min(270px, calc(100vw - 80px)); }
   /* iPhones zoom the page in when a field with smaller text gets the focus */
   input, select, .admin label input { font-size: 16px !important; }

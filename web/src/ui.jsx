@@ -8,6 +8,7 @@ const PATHS = {
   rails: <><path d="M8 2v20M16 2v20" /><path d="M5 5h14M5 9.7h14M5 14.3h14M5 19h14" strokeWidth="1.5" /></>,
   camera: <><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
+  heart: <path d="M12 20.5C5 15.5 3 12 3 8.8 3 6 5.2 4 7.6 4c1.9 0 3.5 1 4.4 2.7C12.9 5 14.5 4 16.4 4 18.8 4 21 6 21 8.8c0 3.2-2 6.7-9 11.7z" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   chevron: <path d="m6 9 6 6 6-6" />,
   territory: <path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2zM9 4v14M15 6v14" />,

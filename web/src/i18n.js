@@ -39,6 +39,10 @@ export const STRINGS = {
     saveWorld: 'Весь світ',
     saveWorldHint: 'великий файл, ~8000 px',
     saving: 'Малюю картинку…',
+    support: 'Підтримати розробника',
+    supportText: 'Карта безкоштовна. Якщо вона тобі подобається, можеш підтримати автора, nazyxxs. Це добровільно й нічого не дає в грі.',
+    supportQr: 'Наведи камеру телефона',
+    supportOpen: 'Відкрити банку monobank',
   },
   en: {
     title: 'PolitDS',
@@ -80,6 +84,10 @@ export const STRINGS = {
     saveWorld: 'Whole world',
     saveWorldHint: 'big file, ~8000 px',
     saving: 'Drawing the image…',
+    support: 'Support the developer',
+    supportText: 'The map is free. If you like it, you can support its author, nazyxxs. It is voluntary and gives nothing in the game.',
+    supportQr: 'Scan with your phone camera',
+    supportOpen: 'Open the monobank jar',
   },
 };
 

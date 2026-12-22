@@ -23,7 +23,7 @@
 - Кольори країн: з попередньої карти сервера (`pipeline/colors.json`).
 - Базова карта (міста, дороги, вода): [OpenFreeMap](https://openfreemap.org/). Реальні кордони й назви країн з неї прибрані.
 - Рельєф: Terrain Tiles (Mapzen, AWS Open Data).
-- Супутник: [Sentinel-2 cloudless 2020](https://s2maps.eu) by EOX (CC BY-NC-SA 4.0, лише некомерційне використання).
+- Супутник: [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX (CC BY 4.0).
 - Прапори: [flag-icons](https://github.com/lipis/flag-icons) (MIT). Адмін може задати свій прапор посиланням.
 
 Стартові зміни відносно реального світу лежать у `pipeline/adjustments.json`:
