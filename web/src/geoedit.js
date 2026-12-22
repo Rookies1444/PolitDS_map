@@ -84,16 +84,23 @@ function sharedEdge(scrap, neighbourMP) {
  * items: [{ key, kind: 'sector'|'custom', mp, owner }] - every district near the drawing, current shapes.
  * Returns { piece: MultiPolygon | null, changes: [{ key, kind, mp | null }] }.
  */
-export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxScrapKm2 = 600 } = {}) {
+/**
+ * protect(it): land that must not go into the new region - the own territory of the country that takes it
+ * (a curator's drawing that runs over the occupier's own border is cut along that border). Leftover bits
+ * between the drawing and such a border go to the new region, so it reaches the border exactly.
+ */
+export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxScrapKm2 = 600, protect = () => false } = {}) {
   const D = drawn.type === 'MultiPolygon' ? drawn.coordinates : [drawn.coordinates];
   const db = bbox(D);
   const pieces = [];
   const changed = new Map(); // key -> mp | null
   const cur = new Map(items.map((it) => [it.key, it]));
   const scraps = [];
+  const guarded = items.filter((it) => protect(it) && it.mp.length);
 
   for (const it of items) {
     if (!hit(bbox(it.mp), db)) continue;
+    if (protect(it)) continue; // stays as it is: the drawing stops at this border
     const inside = pc.intersection(it.mp, D);
     if (!inside.length) continue;
     pieces.push(inside);
@@ -113,12 +120,15 @@ export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxS
   if (!pieces.length) return { piece: null, changes: [] };
   let piece = pc.union(...pieces);
 
-  // scraps join the neighbour with the longest shared edge (the new region only if nothing else touches)
+  // scraps join the neighbour with the longest shared edge (the new region only if nothing else touches);
+  // a scrap squeezed between the new region and a protected border always goes to the new region
   for (const s of scraps) {
     const sb = bbox(s.mp);
+    const atBorder = guarded.some((g) => hit(bbox(g.mp), sb, 1e-3) && sharedEdge(s.mp[0], g.mp) > 0);
+    if (atBorder && sharedEdge(s.mp[0], piece) > 0) { piece = pc.union(piece, s.mp); continue; }
     let best = null, bestN = 0;
     for (const [key, it] of cur) {
-      if (!it.mp.length || !hit(bbox(it.mp), sb, 1e-3)) continue;
+      if (!it.mp.length || protect(it) || !hit(bbox(it.mp), sb, 1e-3)) continue;
       const n = sharedEdge(s.mp[0], it.mp);
       if (n > bestN) { best = key; bestN = n; }
     }

@@ -517,11 +517,20 @@ export default function App() {
           if (!g) continue;
           const mp = toMP(g);
           if (!hit(bbox(mp), near)) continue;
-          items.push({ key: sid, kind: 'sector', mp, meta: { iso: f.properties.iso, name: f.properties.name, rid: f.properties.rid } });
+          const o = overrideBySid[sid];
+          items.push({
+            key: sid, kind: 'sector', mp,
+            owner: o?.owner ?? f.properties.iso, controller: o?.controller ?? o?.owner ?? f.properties.iso,
+            meta: { iso: f.properties.iso, name: f.properties.name, rid: f.properties.rid },
+          });
         }
       }
-      for (const c of state.custom ?? []) items.push({ key: c.id, kind: 'custom', mp: toMP(c.geometry) });
-      const res = cutWithPolygon(drawn, items);
+      for (const c of state.custom ?? []) {
+        items.push({ key: c.id, kind: 'custom', mp: toMP(c.geometry), owner: c.owner, controller: c.controller });
+      }
+      // the country that takes the land keeps its own territory: the drawing is cut along its border
+      const taker = controller;
+      const res = cutWithPolygon(drawn, items, { protect: (it) => it.owner === taker && it.controller === taker });
       if (!res.piece) throw new Error('Намальована ділянка не зачіпає жодного району.');
       const meta = Object.fromEntries(items.map((i) => [i.key, i.meta]));
       return {
