@@ -27,6 +27,12 @@ export const STRINGS = {
     typeSatellite: 'Супутник',
     roads: 'Дороги',
     roadsHint: 'Показати або сховати дороги',
+    saveImage: 'Зберегти картинку',
+    saveView: 'Що на екрані',
+    saveViewHint: 'у 2-3 рази чіткіше за екран',
+    saveWorld: 'Весь світ',
+    saveWorldHint: 'великий файл, ~8000 px',
+    saving: 'Малюю картинку…',
   },
   en: {
     title: 'PolitDS',
@@ -56,6 +62,12 @@ export const STRINGS = {
     typeSatellite: 'Satellite',
     roads: 'Roads',
     roadsHint: 'Show or hide roads',
+    saveImage: 'Save as image',
+    saveView: 'What is on screen',
+    saveViewHint: '2-3 times sharper than the screen',
+    saveWorld: 'Whole world',
+    saveWorldHint: 'big file, ~8000 px',
+    saving: 'Drawing the image…',
   },
 };
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import { createTileLoader } from './tiles.js';
+import { exportMapImage } from './exportImage.js';
 import { STRINGS, loadLang, saveLang } from './i18n.js';
 import { loadState, subscribe } from './state.js';
 import {
@@ -113,6 +114,15 @@ export default function App() {
   const brushRef = useRef({ cells: new Set(), size: null, down: false, last: null, px: 12, erase: false });
   const [brushCount, setBrushCount] = useState(0);
   const [brushOpts, setBrushOpts] = useState({ px: 12, erase: false });
+  const [shotMenu, setShotMenu] = useState(false);
+  const [shotBusy, setShotBusy] = useState(false);
+  const [shotError, setShotError] = useState('');
+  const saveImage = async (kind) => {
+    setShotMenu(false); setShotError(''); setShotBusy(true);
+    try { await exportMapImage(mapRef.current, kind, { lang }); }
+    catch (e) { setShotError(e.message ?? String(e)); setTimeout(() => setShotError(''), 8000); }
+    finally { setShotBusy(false); }
+  };
   const regionSectorsRef = useRef(null);
   const frontsKeyRef = useRef('');
   const bordersKeyRef = useRef('');
@@ -770,6 +780,21 @@ export default function App() {
             {!roads && <path d="M3 3l18 18" stroke="#e5484d" strokeWidth="2.2" />}
           </svg>
         </button>
+        <div className="shot">
+          <button className={`roads${shotMenu ? ' on' : ''}`} onClick={() => setShotMenu((o) => !o)} disabled={shotBusy || !mapReady}
+            title={t.saveImage} aria-label={t.saveImage} aria-expanded={shotMenu}>
+            <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+              <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+              <circle cx="12" cy="13" r="3.5" />
+            </svg>
+          </button>
+          {shotMenu && (
+            <div className="shot-menu">
+              <button onClick={() => saveImage('view')}><strong>{t.saveView}</strong><span>{t.saveViewHint}</span></button>
+              <button onClick={() => saveImage('world')}><strong>{t.saveWorld}</strong><span>{t.saveWorldHint}</span></button>
+            </div>
+          )}
+        </div>
         <div className="lang" role="group">
           {['uk', 'en'].map((l) => (
             <button key={l} className={l === lang ? 'on' : ''} onClick={() => setLang(l)}>{l === 'uk' ? 'UA' : 'EN'}</button>
@@ -777,6 +802,8 @@ export default function App() {
         </div>
       </header>
       {!mapReady && <div className="loading">{t.loading}</div>}
+      {shotBusy && <div className="loading">{t.saving}</div>}
+      {shotError && <div className="load-error">{shotError}</div>}
       {loadError && <div className="load-error">{loadError}</div>}
       {!ADMIN && info && <InfoPanel info={info} countries={state.countries} lang={lang} t={t} onClose={close} />}
       {ADMIN && state && mapReady && (

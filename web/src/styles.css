@@ -34,6 +34,17 @@ body { background: var(--bg); overflow: hidden; }
   line-height: 1.15;
 }
 .brand strong { font-size: 15px; letter-spacing: 0.04em; white-space: nowrap; }
+.shot { position: relative; }
+.shot-menu {
+  position: absolute; top: 46px; left: 0; z-index: 20; display: grid; gap: 4px; padding: 6px; min-width: 210px;
+  background: var(--panel); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.shot-menu button {
+  display: grid; text-align: left; gap: 2px; padding: 8px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text); cursor: pointer; font: inherit;
+}
+.shot-menu button:hover { background: rgba(255, 255, 255, 0.08); }
+.shot-menu span { font-size: 11px; color: var(--muted); }
 .brand .beta {
   font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
   color: #1a1a1a; background: #f4c542; border-radius: 4px; padding: 1px 4px; margin-left: 4px; vertical-align: 2px;
@@ -213,15 +224,18 @@ select option { background: #1c2027; color: #f1f3f5; }
   /* two rows: name and language on top, filters below, so nothing is cut off */
   .toolbar {
     display: grid; gap: 6px;
-    grid-template-columns: 1fr 1fr auto;
-    grid-template-areas: "brand brand lang" "ally type roads";
+    grid-template-columns: 1fr 1fr auto auto;
+    grid-template-areas: "brand brand brand lang" "ally type roads shot";
   }
   .brand { grid-area: brand; justify-self: start; padding: 6px 10px; }
   .brand span { display: none; }
   .lang { grid-area: lang; margin-left: 0; }
   .toolbar select { grid-area: ally; width: 100%; max-width: none; min-width: 0; height: 38px; font-size: 13px; padding: 0 8px; }
   .toolbar select.maptype { grid-area: type; max-width: none; }
-  .toolbar .roads { grid-area: roads; height: 38px; width: 42px; }
+  .toolbar > .roads { grid-area: roads; height: 38px; width: 42px; }
+  .toolbar .shot { grid-area: shot; }
+  .toolbar .shot .roads { height: 38px; width: 42px; }
+  .shot-menu { left: auto; right: 0; }
   .lang button { height: 38px; width: 42px; }
   .admin { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%; border-radius: 16px 16px 0 0; }
   .panel {
