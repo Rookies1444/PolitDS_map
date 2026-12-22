@@ -18,6 +18,10 @@ const TILES_URL = import.meta.env.VITE_TILES_URL
   || new URL(`${import.meta.env.BASE_URL}data/sectors.pmtiles`, window.location.href).href;
 const tileLoader = createTileLoader(TILES_URL); // keeps and prefetches tiles, see tiles.js
 maplibregl.addProtocol('pmtiles', tileLoader.protocol);
+// railways (Natural Earth, see tools/build_rails.sh): a small separate file, loaded only when switched on
+const RAILS_URL = new URL(`${import.meta.env.BASE_URL}data/rails.pmtiles`, window.location.href).href;
+const railsLoader = createTileLoader(RAILS_URL, { cacheName: 'politds-rails' });
+maplibregl.addProtocol('rails', railsLoader.protocol);
 
 // The admin panel opens at <site>/admin (or <site>/#admin).
 const ADMIN = /\/admin\/?$/.test(window.location.pathname) || window.location.hash === '#admin'
@@ -98,6 +102,7 @@ export default function App() {
   const [lang, setLang] = useState(loadLang);
   const [mapType, setMapType] = useState(loadMapType);
   const [roads, setRoads] = useState(() => { try { return localStorage.getItem('roads') !== 'off'; } catch { return true; } });
+  const [rails, setRails] = useState(() => { try { return localStorage.getItem('rails') === 'on'; } catch { return false; } });
   const [state, setState] = useState(null);
   const [mapReady, setMapReady] = useState(false);
   const [alliance, setAlliance] = useState('');
@@ -390,6 +395,44 @@ export default function App() {
       }
     }
   }, [roads, mapReady]);
+
+  // railways: our own layer (the base map has them only from zoom 8)
+  useEffect(() => {
+    try { localStorage.setItem('rails', rails ? 'on' : 'off'); } catch {}
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (rails && !map.getSource('rails')) {
+      map.addSource('rails', { type: 'vector', url: `rails://${RAILS_URL}`, attribution: 'Railways: Natural Earth' });
+      const before = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+      // t: 1 main lines, 2 regional, 3 local (tools/build_rails.sh). Zoomed out only the main ones are drawn,
+      // so the map does not turn into a mesh.
+      const main = ['==', ['get', 't'], 1];
+      const width = (kMain, kOther) => ['interpolate', ['linear'], ['zoom'],
+        ...[[3, 0.6], [6, 1.4], [9, 2.6], [12, 4]].flatMap(([z, w]) => [z, ['case', main, w * kMain, w * kOther]])];
+      const tiers = [[1, 2], [2, 5], [3, 6]]; // [t, first zoom]
+      for (const [tier, minzoom] of tiers) {
+        map.addLayer({
+          id: `rails-casing-${tier}`, type: 'line', source: 'rails', 'source-layer': 'rails',
+          filter: ['==', ['get', 't'], tier], minzoom,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#2b2b2b', 'line-width': width(1.6, 1.1),
+            'line-opacity': ['interpolate', ['linear'], ['zoom'], 3, 0.65, 6, 0.9],
+          },
+        }, before);
+      }
+      for (const [tier, minzoom] of tiers) {
+        map.addLayer({
+          id: `rails-dash-${tier}`, type: 'line', source: 'rails', 'source-layer': 'rails',
+          filter: ['==', ['get', 't'], tier], minzoom: Math.max(6, minzoom),
+          paint: { 'line-color': '#f4f4f4', 'line-width': width(0.8, 0.5), 'line-dasharray': [3, 3] },
+        }, before);
+      }
+    }
+    for (const id of [1, 2, 3].flatMap((t) => [`rails-casing-${t}`, `rails-dash-${t}`])) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', rails ? 'visible' : 'none');
+    }
+  }, [rails, mapReady]);
 
   // Language of base map labels
   useEffect(() => {
@@ -778,6 +821,14 @@ export default function App() {
             <path d="M8 3 4 21M16 3l4 18" />
             <path d="M12 4v3M12 10.5v3M12 17v3" strokeWidth="1.6" />
             {!roads && <path d="M3 3l18 18" stroke="#e5484d" strokeWidth="2.2" />}
+          </svg>
+        </button>
+        <button className={`roads rails${rails ? ' on' : ''}`} onClick={() => setRails((r) => !r)} title={t.railsHint}
+          aria-pressed={rails} aria-label={t.railsHint}>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M8 2v20M16 2v20" />
+            <path d="M5 5h14M5 9.5h14M5 14h14M5 18.5h14" strokeWidth="1.5" />
+            {!rails && <path d="M3 3l18 18" stroke="#e5484d" strokeWidth="2.2" />}
           </svg>
         </button>
         <div className="shot">

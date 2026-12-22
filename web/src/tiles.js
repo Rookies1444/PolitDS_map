@@ -13,7 +13,7 @@ const STORE_UP_TO_ZOOM = 6;              // tiles up to this zoom are also store
 const WORLD_UP_TO_ZOOM = 4;              // prefetched for the whole world after the first load
 const PARALLEL = 4;
 
-export function createTileLoader(url) {
+export function createTileLoader(url, { cacheName = 'politds-tiles' } = {}) {
   const pm = new PMTiles(url);
   const memory = new Map(); // "z/x/y" -> Promise<Uint8Array>, oldest first
   let memoryBytes = 0;
@@ -22,9 +22,9 @@ export function createTileLoader(url) {
   const header = pm.getHeader().then(async (h) => {
     try {
       // a new map build gets a new store; the old one is removed
-      const name = `politds-tiles-${h.tileDataLength}-${h.numTileContents}`;
+      const name = `${cacheName}-${h.tileDataLength}-${h.numTileContents}`;
       store = await caches.open(name);
-      for (const key of await caches.keys()) if (key.startsWith('politds-tiles-') && key !== name) caches.delete(key);
+      for (const key of await caches.keys()) if (key.startsWith(`${cacheName}-`) && key !== name) caches.delete(key);
     } catch {
       store = null; // private mode or an old browser: memory only
     }
