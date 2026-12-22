@@ -189,13 +189,20 @@ export default function App() {
       map.once('load', () => setTimeout(() => tileLoader.prefetchWorld(), 1500));
       map.on('moveend', () => tileLoader.prefetchNextZoom(map));
       map.on('moveend', () => trimRef.current?.());
-      // on a phone the open list of sources covers the map: fold it into the «i» button after a while
-      map.once('load', () => setTimeout(() => {
-        if (map.getContainer().clientWidth > 640) return;
-        const a = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
-        a?.classList.remove('maplibregl-compact-show');
-        a?.removeAttribute('open');
-      }, 5000));
+      // MapLibre opens the list of sources by itself at the start, and on a phone it covers the map. There it
+      // starts folded into the «i» button; the short credit next to the button (.credit) is always visible.
+      if (container.current.clientWidth <= 640) {
+        const fold = () => {
+          const a = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
+          a?.classList.remove('maplibregl-compact-show');
+          a?.removeAttribute('open');
+        };
+        fold();
+        map.on('styledata', fold);
+        map.on('sourcedata', fold);
+        const stop = () => { map.off('styledata', fold); map.off('sourcedata', fold); };
+        map.getContainer().querySelector('.maplibregl-ctrl-attrib-button')?.addEventListener('click', stop, { capture: true, once: true });
+      }
       map.on('load', () => {
         const layers = map.getStyle().layers;
         // Our colours cover the base map's land, parks and towns (no white spots), but stay under
@@ -996,6 +1003,10 @@ export default function App() {
         <Admin state={state} picked={pickedRef.current} pickedInfo={pickedInfo} lang={lang}
           onClearPicked={clearPicked} onPickRegion={pickRegion} onChanged={reload} draw={draw} />
       )}
+      <div className="credit">
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
+        {mapType === 'satellite' && <a href="https://s2maps.eu" target="_blank" rel="noopener noreferrer">© EOX</a>}
+      </div>
       {!ADMIN && (
         <div className="support menu-wrap">
           <button className={menu === 'support' ? 'open' : ''} onClick={() => setMenu((m) => (m === 'support' ? '' : 'support'))}
