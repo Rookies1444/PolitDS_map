@@ -288,6 +288,44 @@ export async function applyDraw(edit, who = 'demo') {
   }
 }
 
+/**
+ * Saves «ordinary districts back» (see App restoreFor): the cut districts get their whole shape and owner back,
+ * the hand-drawn regions over them shrink or go.
+ */
+export async function restoreDistricts(plan, who = 'demo') {
+  if (!supabase) {
+    const d = read();
+    for (const x of plan.sectors) delete d.shapes[x.sid];
+    for (const ch of plan.custom) {
+      const old = d.custom.find((c) => c.id === ch.id);
+      d.custom = d.custom.filter((c) => c.id !== ch.id);
+      if (ch.geometry && old) d.custom.push({ ...old, geometry: ch.geometry });
+    }
+    write(d);
+    await updateSectors(plan.sectors.map(({ sid, owner, controller, prev, orig }) => ({ sid, owner, controller, prev, orig })), who);
+    return;
+  }
+  // the change log cannot undo this, so the whole map is saved first (Журнал → Збережені карти)
+  const snap = await supabase.rpc('staff_snapshot', { why: 'before restore districts' });
+  if (snap.error) throw snap.error;
+  for (const ch of plan.custom) {
+    const id = Number(String(ch.id).slice(1));
+    const r = ch.geometry
+      ? await supabase.from('custom_sectors').update({ geometry: ch.geometry }).eq('id', id)
+      : await supabase.from('custom_sectors').delete().eq('id', id);
+    if (r.error) throw r.error;
+  }
+  const sids = plan.sectors.map((x) => x.sid);
+  for (let i = 0; i < sids.length; i += 200) {
+    const { error } = await supabase.from('sector_shapes').delete().in('sid', sids.slice(i, i + 200));
+    if (error) throw error;
+  }
+  const changed = plan.sectors.filter((x) => x.owner !== x.prev.owner || x.controller !== x.prev.controller);
+  if (changed.length) {
+    await updateSectors(changed.map(({ sid, owner, controller, prev, orig }) => ({ sid, owner, controller, prev, orig })), who);
+  }
+}
+
 /** Hand-drawn territory: a polygon that belongs to `owner` and is held by `controller`. */
 export async function addCustom(piece, who = 'demo') {
   if (!supabase) {

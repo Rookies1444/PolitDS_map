@@ -9,7 +9,7 @@ import {
   borderFilter,
 } from './mapStyle.js';
 import InfoPanel from './InfoPanel.jsx';
-import { loadRegionGeo, cutWithPolygon, toMP, fromMP, bbox, hit, ownerOutlines } from './geoedit.js';
+import { loadRegionGeo, cutWithPolygon, toMP, fromMP, bbox, hit, ownerOutlines, cellAt, cellsAlong, cellRects, cellsToMP, restorePlan } from './geoedit.js';
 import Admin from './Admin.jsx';
 
 
@@ -105,8 +105,14 @@ export default function App() {
   const [loadError, setLoadError] = useState('');
   const [drawCoords, setDrawCoords] = useState([]);
   const [drawActive, setDrawActive] = useState(false);
-  const [drawMode, setDrawMode] = useState('polygon'); // 'polygon' for borders, 'line' for front lines
+  // 'polygon' (points) or 'brush' for borders, 'line' (points) or 'freeline' (drawn by hand) for front lines
+  const [drawMode, setDrawMode] = useState('polygon');
   const drawActiveRef = useRef(false);
+  const drawModeRef = useRef('polygon');
+  // brush: painted square cells; size is fixed when painting starts, so zooming keeps one grid
+  const brushRef = useRef({ cells: new Set(), size: null, down: false, last: null, px: 12, erase: false });
+  const [brushCount, setBrushCount] = useState(0);
+  const [brushOpts, setBrushOpts] = useState({ px: 12, erase: false });
   const regionSectorsRef = useRef(null);
   const frontsKeyRef = useRef('');
   const bordersKeyRef = useRef('');
@@ -257,8 +263,8 @@ export default function App() {
         // Polygon being drawn
         map.addSource('draw', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         map.addLayer({ id: 'draw-fill', type: 'fill', source: 'draw', filter: ['==', ['geometry-type'], 'Polygon'],
-          paint: { 'fill-color': '#ffd400', 'fill-opacity': 0.25 } });
-        map.addLayer({ id: 'draw-line', type: 'line', source: 'draw',
+          paint: { 'fill-color': '#ffd400', 'fill-opacity': ['case', ['==', ['get', 'brush'], true], 0.5, 0.25] } });
+        map.addLayer({ id: 'draw-line', type: 'line', source: 'draw', filter: ['!=', ['get', 'brush'], true],
           paint: { 'line-color': '#ffd400', 'line-width': 2.5, 'line-dasharray': [2, 1] } });
         map.addLayer({ id: 'draw-points', type: 'circle', source: 'draw', filter: ['==', ['geometry-type'], 'Point'],
           paint: { 'circle-radius': 5, 'circle-color': '#ffd400', 'circle-stroke-color': '#111', 'circle-stroke-width': 1.5 } });
@@ -424,8 +430,15 @@ export default function App() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    const feats = drawCoords.map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: {} }));
-    const line = drawMode === 'line';
+    if (drawMode === 'brush') {
+      const b = brushRef.current;
+      const feats = b.size ? cellRects(b.cells, b.size).map((coordinates) => ({ type: 'Feature', properties: { brush: true }, geometry: { type: 'Polygon', coordinates } })) : [];
+      map.getSource('draw').setData({ type: 'FeatureCollection', features: feats });
+      return;
+    }
+    const line = drawMode === 'line' || drawMode === 'freeline';
+    const feats = (drawMode === 'freeline' ? [] : drawCoords)
+      .map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: {} }));
     if (drawCoords.length >= 2) {
       feats.push({ type: 'Feature', properties: {},
         geometry: { type: 'LineString', coordinates: drawActive || line ? drawCoords : [...drawCoords, drawCoords[0]] } });
@@ -434,32 +447,53 @@ export default function App() {
       feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...drawCoords, drawCoords[0]]] } });
     }
     map.getSource('draw').setData({ type: 'FeatureCollection', features: feats });
-  }, [drawCoords, drawActive, drawMode, mapReady]);
+  }, [drawCoords, drawActive, drawMode, mapReady, brushCount]);
 
   useEffect(() => {
     drawActiveRef.current = drawActive;
+    drawModeRef.current = drawMode;
     const map = mapRef.current;
     if (!map) return;
     if (drawActive) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
+    // the brush and the hand-drawn line use the drag, so the map does not move with one finger / the mouse
+    const dragDraw = drawActive && (drawMode === 'freeline' || (drawMode === 'brush' && !brushOpts.pan));
+    if (dragDraw) map.dragPan.disable(); else map.dragPan.enable();
     map.getCanvas().style.cursor = drawActive ? 'crosshair' : '';
-  }, [drawActive]);
+  }, [drawActive, drawMode, brushOpts.pan]);
 
+  useEffect(() => {
+    brushRef.current.px = brushOpts.px; brushRef.current.erase = brushOpts.erase; brushRef.current.pan = !!brushOpts.pan;
+  }, [brushOpts]);
+
+  const isBrush = drawMode === 'brush';
   const draw = {
     active: drawActive,
     mode: drawMode,
-    finished: !drawActive && drawCoords.length >= (drawMode === 'line' ? 2 : 3),
-    points: drawCoords.length,
+    finished: !drawActive && (isBrush ? brushCount > 0 : drawCoords.length >= (drawMode === 'line' || drawMode === 'freeline' ? 2 : 3)),
+    points: isBrush ? brushCount : drawCoords.length,
     coords: drawCoords,
-    start: (mode = 'polygon') => { setDrawMode(mode); setDrawCoords([]); setDrawActive(true); },
+    brush: brushOpts,
+    setBrush: (patch) => setBrushOpts((o) => ({ ...o, ...patch })),
+    start: (mode = 'polygon') => {
+      brushRef.current.cells = new Set(); brushRef.current.size = null; brushRef.current.last = null;
+      setBrushCount(0);
+      setDrawMode(mode); setDrawCoords([]); setDrawActive(true);
+    },
     finish: () => setDrawActive(false),
     undoPoint: () => setDrawCoords((c) => c.slice(0, -1)),
-    reset: () => { setDrawCoords([]); setDrawActive(false); },
+    clearBrush: () => { brushRef.current.cells = new Set(); brushRef.current.size = null; setBrushCount(0); },
+    reset: () => {
+      brushRef.current.cells = new Set(); brushRef.current.size = null; setBrushCount(0);
+      setDrawCoords([]); setDrawActive(false);
+    },
     /** Cut the districts under the drawing; returns the edit to save, or throws with a message. */
     compute: async ({ owner, controller, name }) => {
       const map = mapRef.current;
-      const ring = [...drawCoords, drawCoords[0]];
-      const drawn = { type: 'Polygon', coordinates: [ring] };
-      const db = bbox([drawn.coordinates]);
+      const drawn = isBrush
+        ? { type: 'MultiPolygon', coordinates: cellsToMP(brushRef.current.cells, brushRef.current.size) }
+        : { type: 'Polygon', coordinates: [[...drawCoords, drawCoords[0]]] };
+      if (isBrush && !drawn.coordinates.length) throw new Error('Нічого не намальовано.');
+      const db = bbox(drawn.type === 'MultiPolygon' ? drawn.coordinates : [drawn.coordinates]);
       // which countries' district files we need: whatever is under the drawing on screen
       const a = map.project([db[0], db[1]]), b = map.project([db[2], db[3]]);
       const box = [[Math.min(a.x, b.x) - 30, Math.min(a.y, b.y) - 30], [Math.max(a.x, b.x) + 30, Math.max(a.y, b.y) + 30]];
@@ -496,6 +530,47 @@ export default function App() {
         changes: res.changes.map((ch) => ({ key: ch.key, kind: ch.kind, geometry: ch.mp ? fromMP(ch.mp) : null, meta: meta[ch.key] })),
       };
     },
+    /**
+     * Ordinary districts back where the hand-drawn regions of `code` are: each cut district is whole again
+     * and goes to whoever holds most of it; the drawn regions lose those districts. Returns the plan to save.
+     */
+    restoreFor: async (code) => {
+      const custom = (state.custom ?? []).filter((c) => c.geometry).map((c) => ({
+        id: c.id, note: c.note, mp: toMP(c.geometry), owner: c.owner, controller: c.controller,
+      }));
+      const mine = custom.filter((c) => (c.owner === code || c.controller === code) && c.note !== 'start');
+      if (!mine.length) throw new Error('У цієї країни немає намальованих регіонів.');
+      const mineBoxes = mine.map((c) => bbox(c.mp));
+      const shapes = state.shapes ?? {};
+      const byRegion = {};
+      for (const [sid, sh] of Object.entries(shapes)) (byRegion[sh.rid || `_${sh.iso}`] ??= new Set()).add(sid);
+      const districts = [];
+      for (const [key, sids] of Object.entries(byRegion)) {
+        const geo = await loadRegionGeo(key);
+        for (const f of geo.features) {
+          const sid = f.properties.sid;
+          if (!sids.has(sid) || !f.geometry) continue;
+          const orig = toMP(f.geometry);
+          const ob = bbox(orig);
+          if (!mineBoxes.some((b) => hit(b, ob))) continue;
+          const o = overrideBySid[sid];
+          const sh = shapes[sid];
+          districts.push({
+            sid, orig, shape: sh.geometry ? toMP(sh.geometry) : null,
+            owner: o?.owner ?? f.properties.iso, controller: o?.controller ?? o?.owner ?? f.properties.iso,
+            prev: { owner: o?.owner ?? f.properties.iso, controller: o?.controller ?? o?.owner ?? f.properties.iso },
+            meta: { name: f.properties.name, iso: f.properties.iso },
+          });
+        }
+      }
+      const plan = restorePlan(districts, custom, { focus: new Set(mine.map((c) => c.id)) });
+      if (!plan.sectors.length) throw new Error('Регіони цієї країни не перетинають жодного обрізаного району.');
+      const bySid = Object.fromEntries(districts.map((d) => [d.sid, d]));
+      return {
+        sectors: plan.sectors.map((x) => ({ ...x, prev: bySid[x.sid].prev, orig: bySid[x.sid].meta.iso, name: bySid[x.sid].meta.name })),
+        custom: plan.customChanges.map((ch) => ({ id: ch.id, geometry: ch.mp ? fromMP(ch.mp) : null })),
+      };
+    },
     zoomTo: (geom) => {
       const pts = geom.type === 'LineString' ? geom.coordinates
         : (geom.type === 'MultiPolygon' ? geom.coordinates.flat(1) : geom.coordinates).flat(1);
@@ -509,7 +584,9 @@ export default function App() {
     if (!map || !mapReady) return;
     const onClick = (e) => {
       if (drawActiveRef.current) {
-        setDrawCoords((c) => [...c, [e.lngLat.lng, e.lngLat.lat]]);
+        if (drawModeRef.current === 'polygon' || drawModeRef.current === 'line') {
+          setDrawCoords((c) => [...c, [e.lngLat.lng, e.lngLat.lat]]);
+        }
         return;
       }
       const over = map.queryRenderedFeatures(e.point, { layers: ['custom-fill', 'shapes-fill'] })[0];
@@ -539,18 +616,76 @@ export default function App() {
     };
     const onDbl = (e) => {
       if (!drawActiveRef.current) return;
+      if (drawModeRef.current === 'brush' || drawModeRef.current === 'freeline') { e.preventDefault(); return; }
       e.preventDefault();
       // the second click of a double click already added a point; drop the duplicate
       setDrawCoords((c) => (c.length > 1 ? c.slice(0, -1) : c));
       setDrawActive(false);
     };
     const onKey = (e) => { if (e.key === 'Escape' && drawActiveRef.current) { setDrawCoords([]); setDrawActive(false); } };
+
+    // ---- brush and hand-drawn line: painting while the mouse button / one finger is down
+    let frame = 0;
+    const repaint = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; setBrushCount(brushRef.current.cells.size); });
+    };
+    const paintTo = (lngLat, erase) => {
+      const b = brushRef.current;
+      const p = [lngLat.lng, lngLat.lat];
+      b.size ??= b.px / (512 * 2 ** map.getZoom());
+      const cells = b.last ? cellsAlong(b.last, p, b.size) : [cellAt(p, b.size)];
+      for (const [i, j] of cells) {
+        if (erase) b.cells.delete(`${i},${j}`); else b.cells.add(`${i},${j}`);
+      }
+      b.last = p;
+      repaint();
+    };
+    const dragMode = () => (drawActiveRef.current ? drawModeRef.current : null);
+    const down = (e) => {
+      const mode = dragMode();
+      if (mode !== 'brush' && mode !== 'freeline') return;
+      if (mode === 'brush' && brushRef.current.pan) return; // «Рухати карту»: the drag moves the map
+      if (e.originalEvent.touches && e.originalEvent.touches.length > 1) return; // two fingers: zoom
+      e.preventDefault();
+      const b = brushRef.current;
+      b.down = true; b.last = null;
+      if (mode === 'brush') paintTo(e.lngLat, b.erase || e.originalEvent.button === 2);
+      else { setDrawCoords([[e.lngLat.lng, e.lngLat.lat]]); b.lastPx = e.point; }
+    };
+    const drag = (e) => {
+      const b = brushRef.current;
+      if (!b.down) return;
+      if (e.originalEvent.touches && e.originalEvent.touches.length > 1) { b.down = false; return; }
+      const mode = dragMode();
+      if (mode === 'brush') paintTo(e.lngLat, b.erase || (e.originalEvent.buttons & 2) === 2);
+      else if (mode === 'freeline' && Math.hypot(e.point.x - b.lastPx.x, e.point.y - b.lastPx.y) >= 5) {
+        b.lastPx = e.point;
+        setDrawCoords((c) => [...c, [e.lngLat.lng, e.lngLat.lat]]);
+      }
+    };
+    const up = () => {
+      const b = brushRef.current;
+      if (!b.down) return;
+      b.down = false; b.last = null;
+      if (dragMode() === 'freeline') setDrawActive(false); // one stroke makes the line
+    };
+    const noMenu = (e) => { if (dragMode() === 'brush') e.preventDefault(); }; // right button erases
+    map.on('mousedown', down); map.on('touchstart', down);
+    map.on('mousemove', drag); map.on('touchmove', drag);
+    map.on('mouseup', up); map.on('touchend', up); map.on('touchcancel', up);
+    map.getCanvas().addEventListener('contextmenu', noMenu);
+
     map.on('click', onClick);
     map.on('mousemove', onMove);
     map.on('dblclick', onDbl);
     window.addEventListener('keydown', onKey);
     return () => {
       map.off('click', onClick); map.off('mousemove', onMove); map.off('dblclick', onDbl);
+      map.off('mousedown', down); map.off('touchstart', down);
+      map.off('mousemove', drag); map.off('touchmove', drag);
+      map.off('mouseup', up); map.off('touchend', up); map.off('touchcancel', up);
+      map.getCanvas().removeEventListener('contextmenu', noMenu);
       window.removeEventListener('keydown', onKey);
     };
   }, [mapReady, select, setPicked, pickRegion]);

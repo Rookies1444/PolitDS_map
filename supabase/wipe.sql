@@ -113,3 +113,13 @@ begin
 end $$;
 revoke all on function admin_restore(bigint) from public, anon;
 grant execute on function admin_restore(bigint) to authenticated;
+
+-- A saved map before a big change that the change log cannot undo (e.g. «Повернути звичайні райони»).
+create or replace function staff_snapshot(why text) returns bigint
+language plpgsql security definer set search_path = public as $$
+begin
+  if is_staff() is not true then raise exception 'Only staff can save the map'; end if;
+  return take_snapshot(why);
+end $$;
+revoke all on function staff_snapshot(text) from public, anon;
+grant execute on function staff_snapshot(text) to authenticated;

@@ -85,7 +85,7 @@ function sharedEdge(scrap, neighbourMP) {
  * Returns { piece: MultiPolygon | null, changes: [{ key, kind, mp | null }] }.
  */
 export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxScrapKm2 = 600 } = {}) {
-  const D = [drawn.coordinates];
+  const D = drawn.type === 'MultiPolygon' ? drawn.coordinates : [drawn.coordinates];
   const db = bbox(D);
   const pieces = [];
   const changed = new Map(); // key -> mp | null
@@ -138,6 +138,122 @@ export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxS
 }
 
 export { toMP, fromMP, bbox, hit };
+
+// ---------- Brush: square «pixels» on a grid in map (Web Mercator) units, so they look square on screen ----------
+
+const mercX = (lng) => (lng + 180) / 360;
+const mercY = (lat) => {
+  const s = Math.sin((Math.max(-85.05, Math.min(85.05, lat)) * Math.PI) / 180);
+  return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+};
+const lngOf = (x) => x * 360 - 180;
+const latOf = (y) => (360 / Math.PI) * Math.atan(Math.exp((0.5 - y) * 2 * Math.PI)) - 90;
+
+/** Grid cell under a point; size is the cell side in Mercator units (the world is 1 unit wide). */
+export function cellAt([lng, lat], size) {
+  return [Math.floor(mercX(lng) / size), Math.floor(mercY(lat) / size)];
+}
+
+/** Cells along the way from a to b, so a quick brush stroke leaves no gaps. */
+export function cellsAlong(a, b, size) {
+  const [x0, y0] = [mercX(a[0]) / size, mercY(a[1]) / size];
+  const [x1, y1] = [mercX(b[0]) / size, mercY(b[1]) / size];
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
+  const out = [];
+  for (let k = 0; k <= n; k++) out.push([Math.floor(x0 + ((x1 - x0) * k) / n), Math.floor(y0 + ((y1 - y0) * k) / n)]);
+  return out;
+}
+
+/** Cells (Set of "i,j") as rectangles: one per row run, which keeps the drawing and the merge fast. */
+export function cellRects(cells, size) {
+  const rows = new Map();
+  for (const key of cells) {
+    const [i, j] = key.split(',').map(Number);
+    if (!rows.has(j)) rows.set(j, []);
+    rows.get(j).push(i);
+  }
+  const rects = [];
+  for (const [j, list] of rows) {
+    list.sort((a, b) => a - b);
+    let start = list[0], prev = list[0];
+    const flush = () => {
+      const w = lngOf(start * size), e = lngOf((prev + 1) * size);
+      const n = latOf(j * size), sth = latOf((j + 1) * size);
+      rects.push([[[w, sth], [e, sth], [e, n], [w, n], [w, sth]]]);
+    };
+    for (const i of list.slice(1)) {
+      if (i === prev + 1) { prev = i; continue; }
+      flush(); start = prev = i;
+    }
+    flush();
+  }
+  return rects; // each is a Polygon's coordinates
+}
+
+/** The painted area as one MultiPolygon (pixel-shaped edges). */
+export function cellsToMP(cells, size) {
+  const rects = cellRects(cells, size);
+  if (!rects.length) return [];
+  // merge in groups: polygon-clipping is much faster on many small unions than on one huge one
+  let parts = rects.map((r) => [r]);
+  while (parts.length > 1) {
+    const next = [];
+    for (let k = 0; k < parts.length; k += 16) next.push(pc.union(...parts.slice(k, k + 16)));
+    parts = next;
+  }
+  return parts[0];
+}
+
+// ---------- Getting the ordinary districts back ----------
+
+/**
+ * Puts the districts cut by hand-drawn regions back together, whole, as they were at the start of the wipe.
+ * Each district goes to the country that holds most of its area now. Hand-drawn regions lose the restored
+ * districts; whatever is left of them stays (or is removed if it is only a sliver).
+ *   districts: [{ sid, orig: MultiPolygon, shape: MultiPolygon | null, owner, controller }] - the cut districts
+ *   custom:    [{ id, mp, owner, controller }] - hand-drawn regions that may cover them
+ * Returns { sectors: [{ sid, owner, controller }], customChanges: [{ id, mp | null }] }.
+ */
+export function restorePlan(districts, custom, { minKm2 = 15, focus = null } = {}) {
+  const sectors = [];
+  const restored = [];
+  const focusPieces = focus ? custom.filter((c) => focus.has(c.id)) : null;
+  for (const d of districts) {
+    // only districts that one of the chosen regions really covers (not just its bounding box)
+    if (focusPieces && !focusPieces.some((c) => hit(bbox(c.mp), bbox(d.orig)) && pc.intersection(c.mp, d.orig).length)) continue;
+    const share = new Map(); // "owner|controller" -> km²
+    const add = (owner, controller, a) => {
+      if (a <= 0) return;
+      const k = `${owner}|${controller}`;
+      share.set(k, (share.get(k) ?? 0) + a);
+    };
+    if (d.shape?.length) add(d.owner, d.controller, areaKm2(d.shape));
+    const db = bbox(d.orig);
+    for (const c of custom) {
+      if (!hit(bbox(c.mp), db)) continue;
+      const inter = pc.intersection(c.mp, d.orig);
+      if (inter.length) add(c.owner, c.controller, areaKm2(inter));
+    }
+    let best = null, bestA = -1;
+    for (const [k, a] of share) if (a > bestA) { best = k; bestA = a; }
+    const [owner, controller] = best ? best.split('|') : [d.owner, d.controller];
+    sectors.push({ sid: d.sid, owner, controller });
+    restored.push(d.orig);
+  }
+  const customChanges = [];
+  if (restored.length) {
+    const rb = restored.map(bbox);
+    for (const c of custom) {
+      const cb = bbox(c.mp);
+      const touching = restored.filter((_, k) => hit(rb[k], cb));
+      if (!touching.length) continue;
+      const left = pc.difference(c.mp, ...touching).filter((poly) => areaKm2([poly]) >= minKm2);
+      if (left.length && Math.abs(areaKm2(left) - areaKm2(c.mp)) < 0.5) continue; // not really touched
+      customChanges.push({ id: c.id, mp: left.length ? left : null });
+    }
+  }
+  return { sectors, customChanges };
+}
 
 /** Outlines of all hand-drawn regions of each owner merged together, as lines (their outer border). */
 export function ownerOutlines(custom) {

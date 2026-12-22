@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   whoAmI, onAuthChange, signIn, signOut, updateSectors, updateCountry, setOverlord, saveAlliance, deleteAlliance, createCountry, loadLog, uploadFlag, seedStatus, seedDatabase,
-  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, wipeMap, putStartDrawings, loadSnapshots, restoreSnapshot, undo, exportLocal, clearLocal, applyDraw,
+  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, wipeMap, putStartDrawings, loadSnapshots, restoreSnapshot, restoreDistricts, undo, exportLocal, clearLocal, applyDraw,
 } from './api.js';
 import Flag from './Flag.jsx';
 
@@ -238,7 +238,12 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
       {tab === 'draw' && (
         <DrawTab draw={draw} countries={countries} state={state} lang={lang} busy={busy}
           onSave={(args) => run(async () => { const edit = await draw.compute(args); await applyDraw(edit, who); draw.reset(); },
-            `Регіон «${args.name}» збережено`)} />
+            `Регіон «${args.name}» збережено`)}
+          onRestore={(code) => run(async () => {
+            const plan = await draw.restoreFor(code);
+            await restoreDistricts(plan, who);
+            return plan;
+          }, `Звичайні райони повернуто`)} />
       )}
 
       {tab === 'front' && (
@@ -475,25 +480,58 @@ function Log({ onUndo }) {
   );
 }
 
-function DrawTab({ draw, countries, state, lang, busy, onSave }) {
+const BRUSH_SIZES = [[8, 'Малий'], [16, 'Середній'], [32, 'Великий']];
+
+function DrawTab({ draw, countries, state, lang, busy, onSave, onRestore }) {
   const [owner, setOwner] = useState('');
   const [mode, setMode] = useState('transfer');
   const [ctrl, setCtrl] = useState('');
   const [title, setTitle] = useState('');
-  const canSave = draw.points >= 3 && owner && (mode === 'transfer' || ctrl);
+  const [restoreCode, setRestoreCode] = useState('');
+  const brushing = draw.mode === 'brush';
+  const canSave = draw.finished && owner && (mode === 'transfer' || ctrl);
   const save = () => onSave({
     owner, controller: mode === 'transfer' ? owner : ctrl,
     name: title.trim() || `Нова територія ${(state.custom?.length ?? 0) + 1}`,
   });
+  const restoreCountries = useMemo(() => {
+    const codes = new Set((state.custom ?? []).filter((c) => c.note !== 'start').flatMap((c) => [c.owner, c.controller]));
+    return countries.filter((c) => codes.has(c.code));
+  }, [countries, state.custom]);
   return (
     <div className="admin-body">
       <p className="muted">
-        Намалюй нову межу: «Почати», клікай точки по карті, заверши подвійним кліком або «Готово».
-        Намальована ділянка стає окремим регіоном, а райони, через які вона проходить, обрізаються.
-        Дрібні залишки районів приєднуються до сусіднього району. Море ігнорується, тож краї можна вести з запасом.
+        Намалюй нову межу пензлем або точками. Намальована ділянка стає окремим регіоном, а райони під нею
+        обрізаються. Дрібні залишки районів приєднуються до сусіднього району. Море ігнорується, тож краї можна вести з запасом.
       </p>
       {!draw.active ? (
-        <button className="primary" onClick={() => draw.start('polygon')}>Почати малювати</button>
+        <div className="actions">
+          <button className="primary" onClick={() => draw.start('brush')}>Малювати пензлем</button>
+          <button onClick={() => draw.start('polygon')}>Точками</button>
+        </div>
+      ) : brushing ? (
+        <div className="note">
+          <p className="muted">
+            Малюй, затиснувши кнопку миші (на телефоні - пальцем). Права кнопка або «Гумка» - стерти.
+            Щоб посунути карту, увімкни «Рухати карту» або тягни двома пальцями.
+          </p>
+          <div className="actions">
+            {BRUSH_SIZES.map(([px, label]) => (
+              <button key={px} className={draw.brush.px === px ? 'primary' : ''} disabled={draw.points > 0}
+                title={draw.points > 0 ? 'Розмір пензля задається до першого мазка' : ''}
+                onClick={() => draw.setBrush({ px })}>{label}</button>
+            ))}
+          </div>
+          <div className="actions">
+            <button className={draw.brush.erase ? 'primary' : ''} onClick={() => draw.setBrush({ erase: !draw.brush.erase, pan: false })}>Гумка</button>
+            <button className={draw.brush.pan ? 'primary' : ''} onClick={() => draw.setBrush({ pan: !draw.brush.pan })}>Рухати карту</button>
+            <button onClick={draw.clearBrush} disabled={!draw.points}>Очистити</button>
+          </div>
+          <div className="actions">
+            <button className="primary" onClick={draw.finish} disabled={!draw.points}>Готово</button>
+            <button onClick={draw.reset}>Скасувати</button>
+          </div>
+        </div>
       ) : (
         <div className="actions">
           <span>Точок: <strong>{draw.points}</strong></span>
@@ -502,7 +540,7 @@ function DrawTab({ draw, countries, state, lang, busy, onSave }) {
           <button onClick={draw.reset}>Скасувати</button>
         </div>
       )}
-      {draw.finished && (
+      {draw.finished && (draw.mode === 'brush' || draw.mode === 'polygon') && (
         <>
           <label>Назва регіону<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Нова територія" /></label>
           <label>Країна-власник<CountryPicker countries={countries} value={owner} onChange={setOwner} lang={lang} /></label>
@@ -513,9 +551,28 @@ function DrawTab({ draw, countries, state, lang, busy, onSave }) {
           {mode === 'occupy' && (
             <label>Хто контролює<CountryPicker countries={countries} value={ctrl} onChange={setCtrl} lang={lang} /></label>
           )}
-          <button className="primary" disabled={busy || !canSave} onClick={save}>{busy ? 'Обрізаю райони…' : 'Зберегти регіон'}</button>
+          <div className="actions">
+            <button className="primary" disabled={busy || !canSave} onClick={save}>{busy ? 'Обрізаю райони…' : 'Зберегти регіон'}</button>
+            {brushing && <button onClick={() => draw.start('brush')} disabled={busy}>Почати заново</button>}
+          </div>
         </>
       )}
+
+      <h3>Повернути звичайні райони</h3>
+      <p className="muted">
+        Коли війна закінчилась (наприклад, країну захопили повністю), намальовані регіони країни можна знову
+        перетворити на звичайні райони й області. Кожен обрізаний район стає цілим і дістається тому, хто тримає
+        більшу його частину. Перед цим карта зберігається: повернути її можна в «Журналі» → «Збережені карти».
+      </p>
+      {restoreCountries.length ? (
+        <>
+          <label>Чиї намальовані регіони<CountryPicker countries={restoreCountries} value={restoreCode} onChange={setRestoreCode} lang={lang} /></label>
+          <button disabled={busy || !restoreCode} onClick={() => {
+            if (confirm('Повернути звичайні райони там, де намальовані регіони цієї країни?')) onRestore(restoreCode);
+          }}>{busy ? 'Рахую…' : 'Повернути райони'}</button>
+        </>
+      ) : <p className="muted">Поки немає намальованих регіонів.</p>}
+
       {state.custom?.length > 0 && (
         <>
           <h3>Намальовані регіони</h3>
@@ -658,16 +715,25 @@ function FrontTab({ draw, state, busy, onSave, onDelete }) {
   const [warName, setWarName] = useState('');
   const [color, setColor] = useState(FRONT_COLORS[0]);
   const [editing, setEditing] = useState(null); // { id, war_name, color }
-  const drawingLine = draw.mode === 'line';
+  const drawingLine = draw.mode === 'line' || draw.mode === 'freeline';
   const fronts = state.fronts ?? [];
   return (
     <div className="admin-body">
       <p className="muted">
         Лінія фронту - це лише позначка на карті, власників районів вона не змінює.
-        «Нова лінія», клікай точки вздовж фронту, заверши подвійним кліком або «Готово».
+        «Від руки» - проведи лінію, затиснувши кнопку миші (на телефоні - пальцем). «Точками» - клікай точки
+        вздовж фронту і заверши подвійним кліком або «Готово».
       </p>
       {!(draw.active && drawingLine) ? (
-        <button className="primary" onClick={() => draw.start('line')}>Нова лінія фронту</button>
+        <div className="actions">
+          <button className="primary" onClick={() => draw.start('freeline')}>Нова лінія від руки</button>
+          <button onClick={() => draw.start('line')}>Точками</button>
+        </div>
+      ) : draw.mode === 'freeline' ? (
+        <div className="actions">
+          <span className="muted">Веди лінію по карті…</span>
+          <button onClick={draw.reset}>Скасувати</button>
+        </div>
       ) : (
         <div className="actions">
           <span>Точок: <strong>{draw.points}</strong></span>
@@ -879,7 +945,8 @@ function WipeCard({ onChanged, notify }) {
   const refresh = () => loadSnapshots().then(setSnaps).catch(() => setSnaps([]));
   useEffect(() => { refresh(); }, []);
   const when = (t) => new Date(t).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
-  const noteName = (n) => (n === 'before wipe' ? 'перед вайпом' : n === 'before restore' ? 'перед відновленням' : n);
+  const noteName = (n) => ({ 'before wipe': 'перед вайпом', 'before restore': 'перед відновленням',
+    'before restore districts': 'перед поверненням районів' }[n] ?? n);
 
   const step = async (fn, okText) => {
     setErr('');
