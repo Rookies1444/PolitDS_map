@@ -112,15 +112,36 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
   };
 
   const cname = (code) => name(state.countries[code], lang) || code;
+  const pickedOwners = [...new Set(pickedInfo.map((p) => p.owner))].filter(Boolean);
+  const newVassals = pickedOwners.filter((c) => c !== target);
+  const freeVassal = (code) => run(() => setOverlord([code], null, who), `${cname(code)} більше не васал`);
   const apply = (mode) => {
     const n = pickedInfo.length;
-    const owners = [...new Set(pickedInfo.map((p) => p.owner))].filter((c) => c !== target);
+    let owners = pickedOwners;
+    // say so when there is nothing to change, instead of reporting success
+    if (mode === 'vassal') {
+      owners = owners.filter((c) => c !== target);
+      if (!owners.length) {
+        notify(`Виділені райони вже належать країні ${cname(target)}. Виділи район майбутнього васала, а в полі «Країна» вибери сюзерена.`, 'error');
+        return;
+      }
+      const loop = owners.find((c) => isUnder(state.countries, target, c));
+      if (loop) {
+        notify(`${cname(target)} сама є васалом країни ${cname(loop)}. Спершу зніми той васалітет.`, 'error');
+        return;
+      }
+    }
+    if (mode === 'free') {
+      const none = owners;
+      owners = owners.filter((c) => state.countries[c]?.overlord);
+      if (!owners.length) { notify(`${none.map(cname).join(', ')}: ця країна не є васалом.`, 'error'); return; }
+    }
     const texts = {
       transfer: `${districts(n)} передано країні ${cname(target)}`,
       occupy: `${cname(target)} тепер контролює ${districts(n)}`,
       liberate: `${districts(n)} звільнено`,
-      vassal: `${owners.map(cname).join(', ')} - тепер васал ${cname(target)}`,
-      free: `${owners.map(cname).join(', ')} більше не васал`,
+      vassal: `${owners.map(cname).join(', ')} - тепер ${owners.length > 1 ? 'васали' : 'васал'} країни ${cname(target)}`,
+      free: `${owners.map(cname).join(', ')} більше не ${owners.length > 1 ? 'васали' : 'васал'}`,
     };
     return run(() => applyNow(mode, owners), texts[mode]);
   };
@@ -213,6 +234,9 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
                 title="Країни-власники виділених районів більше не васали">Зняти васалітет</button>
             </div>
           )}
+          {isAdmin && target && newVassals.length > 0 && (
+            <p className="muted small">Васал: {newVassals.map(cname).join(', ')}. Сюзерен: {cname(target)}.</p>
+          )}
           {isAdmin && (
             <NewCountryFromPicked picked={pickedInfo} state={state} busy={busy}
               onCreate={(country) => run(async () => {
@@ -227,7 +251,10 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
           {vassals.length > 0 && (
             <Hint title={`Васали (${vassals.length})`}>
               <ul className="plain">{vassals.map((c) => (
-                <li key={c.code}>{name(c, lang)} → {name(state.countries[c.overlord], lang) || c.overlord}</li>
+                <li key={c.code} className="row">
+                  <span className="grow">{name(c, lang)} (сюзерен: {name(state.countries[c.overlord], lang) || c.overlord})</span>
+                  {isAdmin && <button className="link" disabled={busy} onClick={() => freeVassal(c.code)}>зняти</button>}
+                </li>
               ))}</ul>
             </Hint>
           )}
@@ -289,6 +316,16 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
       </div>
     </aside>
   );
+}
+
+/** Is `code` a vassal of `lord`, directly or through other vassals? */
+function isUnder(countries, code, lord) {
+  const seen = new Set();
+  for (let c = countries[code]?.overlord; c && !seen.has(c); c = countries[c]?.overlord) {
+    if (c === lord) return true;
+    seen.add(c);
+  }
+  return false;
 }
 
 function CountryEditor({ countries, state, lang, busy, onSave }) {
@@ -382,7 +419,7 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
           </div>
           <label>
             Сюзерен (для маріонеток і колоній)
-            <CountryPicker countries={countries.filter((c) => c.code !== code)} value={form.overlord} allowNone
+            <CountryPicker countries={countries.filter((c) => c.code !== code && !isUnder(state.countries, c.code, code))} value={form.overlord} allowNone
               placeholder="немає" onChange={(v) => setForm({ ...form, overlord: v })} lang={lang} />
           </label>
           <div className="two"><label>Населення<input type="number" min="0" step="any" inputMode="decimal" value={form.population} onChange={set('population')} /></label>
