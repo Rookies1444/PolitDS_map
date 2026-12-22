@@ -10,6 +10,7 @@ import {
   borderFilter,
 } from './mapStyle.js';
 import InfoPanel from './InfoPanel.jsx';
+import { AskHost, CountryPicker, Icon, countryName } from './ui.jsx';
 import { loadRegionGeo, cutWithPolygon, toMP, fromMP, bbox, hit, ownerOutlines, cellAt, cellsAlong, cellRects, cellsToMP, restorePlan } from './geoedit.js';
 import Admin from './Admin.jsx';
 
@@ -94,6 +95,13 @@ function trimBorders(map, outlines, overrideBySid) {
   }, 250);
 }
 
+/** Padding for fitBounds, so the shape lands beside the admin panel (above it on a phone), not under it. */
+function freeArea(map) {
+  const { clientWidth: w, clientHeight: h } = map.getContainer();
+  if (w <= 640) return { top: 110, bottom: Math.round(h * 0.5) + 10, left: 30, right: 30 };
+  return { top: 80, bottom: 50, right: 50, left: ADMIN ? 400 : 50 };
+}
+
 export default function App() {
   const container = useRef(null);
   const mapRef = useRef(null);
@@ -116,14 +124,15 @@ export default function App() {
   const drawActiveRef = useRef(false);
   const drawModeRef = useRef('polygon');
   // brush: painted square cells; size is fixed when painting starts, so zooming keeps one grid
-  const brushRef = useRef({ cells: new Set(), size: null, down: false, last: null, px: 12, erase: false });
+  const brushRef = useRef({ cells: new Set(), size: null, down: false, last: null, px: 16, erase: false, history: [] });
+  const [brushTick, setBrushTick] = useState(0); // grows with every change of the painted cells
   const [brushCount, setBrushCount] = useState(0);
-  const [brushOpts, setBrushOpts] = useState({ px: 12, erase: false });
-  const [shotMenu, setShotMenu] = useState(false);
+  const [brushOpts, setBrushOpts] = useState({ px: 16, erase: false });
+  const [menu, setMenu] = useState(''); // open toolbar menu: '', 'shot' or 'find'
   const [shotBusy, setShotBusy] = useState(false);
   const [shotError, setShotError] = useState('');
   const saveImage = async (kind) => {
-    setShotMenu(false); setShotError(''); setShotBusy(true);
+    setMenu(''); setShotError(''); setShotBusy(true);
     try { await exportMapImage(mapRef.current, kind, { lang }); }
     catch (e) { setShotError(e.message ?? String(e)); setTimeout(() => setShotError(''), 8000); }
     finally { setShotBusy(false); }
@@ -136,7 +145,7 @@ export default function App() {
   const t = STRINGS[lang];
 
   const reload = useCallback(
-    () => loadState().then(setState).catch((e) => { console.error(e); setLoadError(e.message ?? String(e)); }),
+    () => loadState().then((next) => { setState(next); setLoadError(''); }).catch((e) => { console.error(e); setLoadError(e.message ?? String(e)); }),
     [],
   );
 
@@ -177,6 +186,13 @@ export default function App() {
       map.once('load', () => setTimeout(() => tileLoader.prefetchWorld(), 1500));
       map.on('moveend', () => tileLoader.prefetchNextZoom(map));
       map.on('moveend', () => trimRef.current?.());
+      // on a phone the open list of sources covers the map: fold it into the «i» button after a while
+      map.once('load', () => setTimeout(() => {
+        if (map.getContainer().clientWidth > 640) return;
+        const a = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
+        a?.classList.remove('maplibregl-compact-show');
+        a?.removeAttribute('open');
+      }, 5000));
       map.on('load', () => {
         const layers = map.getStyle().layers;
         // Our colours cover the base map's land, parks and towns (no white spots), but stay under
@@ -500,7 +516,7 @@ export default function App() {
       feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...drawCoords, drawCoords[0]]] } });
     }
     map.getSource('draw').setData({ type: 'FeatureCollection', features: feats });
-  }, [drawCoords, drawActive, drawMode, mapReady, brushCount]);
+  }, [drawCoords, drawActive, drawMode, mapReady, brushTick]);
 
   useEffect(() => {
     drawActiveRef.current = drawActive;
@@ -518,6 +534,23 @@ export default function App() {
     brushRef.current.px = brushOpts.px; brushRef.current.erase = brushOpts.erase; brushRef.current.pan = !!brushOpts.pan;
   }, [brushOpts]);
 
+  const showBrush = useCallback(() => {
+    setBrushCount(brushRef.current.cells.size);
+    setBrushTick((n) => n + 1);
+  }, []);
+  const emptyBrush = () => {
+    Object.assign(brushRef.current, { cells: new Set(), size: null, last: null, down: false, history: [] });
+    showBrush();
+  };
+  /** Takes back the last brush stroke (also Ctrl+Z). */
+  const undoStroke = useCallback(() => {
+    const b = brushRef.current;
+    if (!b.history.length) return;
+    b.cells = b.history.pop();
+    if (!b.cells.size && !b.history.length) b.size = null; // nothing painted: the brush size can change again
+    showBrush();
+  }, [showBrush]);
+
   const isBrush = drawMode === 'brush';
   const draw = {
     active: drawActive,
@@ -528,15 +561,22 @@ export default function App() {
     brush: brushOpts,
     setBrush: (patch) => setBrushOpts((o) => ({ ...o, ...patch })),
     start: (mode = 'polygon') => {
-      brushRef.current.cells = new Set(); brushRef.current.size = null; brushRef.current.last = null;
-      setBrushCount(0);
+      emptyBrush();
+      setBrushOpts((o) => ({ ...o, erase: false, pan: false }));
       setDrawMode(mode); setDrawCoords([]); setDrawActive(true);
     },
     finish: () => setDrawActive(false),
     undoPoint: () => setDrawCoords((c) => c.slice(0, -1)),
-    clearBrush: () => { brushRef.current.cells = new Set(); brushRef.current.size = null; setBrushCount(0); },
+    resume: () => setDrawActive(true), // back to painting after «Готово»
+    strokes: brushRef.current.history.length,
+    undoStroke,
+    clearBrush: () => {
+      if (!brushRef.current.cells.size) return;
+      brushRef.current.history.push(new Set(brushRef.current.cells));
+      brushRef.current.cells = new Set(); showBrush();
+    },
     reset: () => {
-      brushRef.current.cells = new Set(); brushRef.current.size = null; setBrushCount(0);
+      emptyBrush();
       setDrawCoords([]); setDrawActive(false);
     },
     /** Cut the districts under the drawing; returns the edit to save, or throws with a message. */
@@ -637,7 +677,7 @@ export default function App() {
       const pts = geom.type === 'LineString' ? geom.coordinates
         : (geom.type === 'MultiPolygon' ? geom.coordinates.flat(1) : geom.coordinates).flat(1);
       const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-      mapRef.current.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 80 });
+      mapRef.current.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: freeArea(mapRef.current), maxZoom: 9 });
     },
   };
 
@@ -684,13 +724,22 @@ export default function App() {
       setDrawCoords((c) => (c.length > 1 ? c.slice(0, -1) : c));
       setDrawActive(false);
     };
-    const onKey = (e) => { if (e.key === 'Escape' && drawActiveRef.current) { setDrawCoords([]); setDrawActive(false); } };
+    const onKey = (e) => {
+      if (!drawActiveRef.current) return;
+      if (e.key === 'Escape') { setDrawCoords([]); setDrawActive(false); }
+      const typing = /^(INPUT|TEXTAREA)$/.test(e.target?.tagName);
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !typing) {
+        e.preventDefault();
+        if (drawModeRef.current === 'brush') undoStroke();
+        else if (drawModeRef.current !== 'freeline') setDrawCoords((c) => c.slice(0, -1));
+      }
+    };
 
     // ---- brush and hand-drawn line: painting while the mouse button / one finger is down
     let frame = 0;
     const repaint = () => {
       if (frame) return;
-      frame = requestAnimationFrame(() => { frame = 0; setBrushCount(brushRef.current.cells.size); });
+      frame = requestAnimationFrame(() => { frame = 0; showBrush(); });
     };
     const paintTo = (lngLat, erase) => {
       const b = brushRef.current;
@@ -704,21 +753,32 @@ export default function App() {
       repaint();
     };
     const dragMode = () => (drawActiveRef.current ? drawModeRef.current : null);
+    // the first finger of a pinch has already left a mark: take it back
+    const cancelStroke = () => {
+      const b = brushRef.current;
+      if (!b.down) return;
+      b.down = false; b.last = null;
+      if (dragMode() === 'brush') undoStroke(); else setDrawCoords([]);
+    };
     const down = (e) => {
       const mode = dragMode();
       if (mode !== 'brush' && mode !== 'freeline') return;
       if (mode === 'brush' && brushRef.current.pan) return; // «Рухати карту»: the drag moves the map
-      if (e.originalEvent.touches && e.originalEvent.touches.length > 1) return; // two fingers: zoom
-      e.preventDefault();
       const b = brushRef.current;
+      if (e.originalEvent.touches && e.originalEvent.touches.length > 1) { cancelStroke(); return; } // two fingers: zoom
+      e.preventDefault();
       b.down = true; b.last = null;
+      if (mode === 'brush') {
+        b.history.push(new Set(b.cells));
+        if (b.history.length > 40) b.history.shift();
+      }
       if (mode === 'brush') paintTo(e.lngLat, b.erase || e.originalEvent.button === 2);
       else { setDrawCoords([[e.lngLat.lng, e.lngLat.lat]]); b.lastPx = e.point; }
     };
     const drag = (e) => {
       const b = brushRef.current;
       if (!b.down) return;
-      if (e.originalEvent.touches && e.originalEvent.touches.length > 1) { b.down = false; return; }
+      if (e.originalEvent.touches && e.originalEvent.touches.length > 1) { cancelStroke(); return; }
       const mode = dragMode();
       if (mode === 'brush') paintTo(e.lngLat, b.erase || (e.originalEvent.buttons & 2) === 2);
       else if (mode === 'freeline' && Math.hypot(e.point.x - b.lastPx.x, e.point.y - b.lastPx.y) >= 5) {
@@ -750,7 +810,7 @@ export default function App() {
       map.getCanvas().removeEventListener('contextmenu', noMenu);
       window.removeEventListener('keydown', onKey);
     };
-  }, [mapReady, select, setPicked, pickRegion]);
+  }, [mapReady, select, setPicked, pickRegion, showBrush, undoStroke]);
 
   const pickedInfo = useMemo(() => [...pickedRef.current.values()].map((p) => {
     const piece = state?.custom?.find((c) => String(c.id) === String(p.sid));
@@ -781,11 +841,47 @@ export default function App() {
     map.getSource('picked').setData({ type: 'FeatureCollection', features: feats });
   }, [pickedVersion, state, mapReady, selection]);
 
-  const close = () => { select(null); setSelection(null); };
+  const close = useCallback(() => { select(null); setSelection(null); }, [select]);
+
+  /** Shows a country found by name: its card and its place on the map. */
+  const showCountry = (code) => {
+    const c = state.countries[code];
+    setMenu('');
+    if (!c) return;
+    select(null);
+    if (!ADMIN) setSelection({ iso: code });
+    const map = mapRef.current;
+    if (c.label) {
+      const phone = map.getContainer().clientWidth <= 640;
+      map.flyTo({ center: c.label, zoom: Math.max(4.2, Math.min(map.getZoom(), 6)), duration: 900,
+        offset: phone ? [0, -map.getContainer().clientHeight * 0.18] : [ADMIN ? 170 : 0, 0] });
+    }
+  };
+  const countryList = useMemo(() => Object.values(state?.countries ?? {}).filter((c) => c.is_active !== false)
+    .sort((a, b) => countryName(a, lang).localeCompare(countryName(b, lang), lang)), [state, lang]);
+
+  // Escape and a click outside close the open menu; Escape also closes the country card
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (menu) setMenu(''); else if (!ADMIN) close();
+    };
+    const onDown = (e) => { if (menu && !e.target.closest?.('.menu-wrap')) setMenu(''); };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('pointerdown', onDown); };
+  }, [menu, close]);
+
+  // «#admin» typed in the address bar of an open map (or removed from it): the page has to start again
+  useEffect(() => {
+    const onHash = () => { if ((window.location.hash === '#admin') !== ADMIN) window.location.reload(); };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   let info = null;
   if (selection && state) {
-    const o = selection.custom ?? overrideBySid[selection.sid];
+    const o = selection.custom ?? (selection.sid ? overrideBySid[selection.sid] : null);
     const ownerCode = o?.owner ?? selection.iso;
     const controllerCode = o?.controller ?? ownerCode;
     info = {
@@ -801,66 +897,75 @@ export default function App() {
       <div ref={container} className="map" />
       <header className="toolbar">
         <div className="brand">
-          <strong>{t.title} <em className="beta" title="Карта ще тестується">beta</em></strong>
+          <strong>{t.title} <em className="beta" title={t.beta}>beta</em></strong>
           <span>{ADMIN ? 'Адмінка' : t.subtitle}</span>
         </div>
-        <select value={alliance} onChange={(e) => setAlliance(e.target.value)} aria-label={t.alliance}>
-          <option value="">{t.allAlliances}</option>
-          {state?.alliances.map((a) => (
-            <option key={a.id} value={a.id}>{lang === 'en' ? a.name_en : a.name_uk}</option>
-          ))}
-        </select>
-        <select className="maptype" value={mapType} onChange={(e) => setMapType(e.target.value)} aria-label={t.mapType}>
-          <option value="political">{t.typePolitical}</option>
-          <option value="relief">{t.typeRelief}</option>
-          <option value="satellite">{t.typeSatellite}</option>
-        </select>
-        <button className={`roads${roads ? ' on' : ''}`} onClick={() => setRoads((r) => !r)} title={t.roadsHint}
-          aria-pressed={roads} aria-label={t.roadsHint}>
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M8 3 4 21M16 3l4 18" />
-            <path d="M12 4v3M12 10.5v3M12 17v3" strokeWidth="1.6" />
-            {!roads && <path d="M3 3l18 18" stroke="#e5484d" strokeWidth="2.2" />}
-          </svg>
-        </button>
-        <button className={`roads rails${rails ? ' on' : ''}`} onClick={() => setRails((r) => !r)} title={t.railsHint}
-          aria-pressed={rails} aria-label={t.railsHint}>
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M8 2v20M16 2v20" />
-            <path d="M5 5h14M5 9.5h14M5 14h14M5 18.5h14" strokeWidth="1.5" />
-            {!rails && <path d="M3 3l18 18" stroke="#e5484d" strokeWidth="2.2" />}
-          </svg>
-        </button>
-        <div className="shot">
-          <button className={`roads${shotMenu ? ' on' : ''}`} onClick={() => setShotMenu((o) => !o)} disabled={shotBusy || !mapReady}
-            title={t.saveImage} aria-label={t.saveImage} aria-expanded={shotMenu}>
-            <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
-              <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
-              <circle cx="12" cy="13" r="3.5" />
-            </svg>
-          </button>
-          {shotMenu && (
-            <div className="shot-menu">
-              <button onClick={() => saveImage('view')}><strong>{t.saveView}</strong><span>{t.saveViewHint}</span></button>
-              <button onClick={() => saveImage('world')}><strong>{t.saveWorld}</strong><span>{t.saveWorldHint}</span></button>
-            </div>
-          )}
+        <div className="select ally">
+          <select value={alliance} onChange={(e) => setAlliance(e.target.value)} aria-label={t.alliance} title={t.alliance}>
+            <option value="">{t.allAlliances}</option>
+            {state?.alliances.map((a) => (
+              <option key={a.id} value={a.id}>{lang === 'en' ? a.name_en : a.name_uk}</option>
+            ))}
+          </select>
+          <Icon name="chevron" size={16} />
         </div>
-        <div className="lang" role="group">
+        <div className="select maptype">
+          <select value={mapType} onChange={(e) => setMapType(e.target.value)} aria-label={t.mapType} title={t.mapType}>
+            <option value="political">{t.typePolitical}</option>
+            <option value="relief">{t.typeRelief}</option>
+            <option value="satellite">{t.typeSatellite}</option>
+          </select>
+          <Icon name="chevron" size={16} />
+        </div>
+        <div className="tools">
+          <div className="menu-wrap">
+            <button className={`tool${menu === 'find' ? ' open' : ''}`} onClick={() => setMenu((m) => (m === 'find' ? '' : 'find'))}
+              disabled={!mapReady || !state} title={t.find} aria-label={t.find} aria-expanded={menu === 'find'}>
+              <Icon name="search" />
+            </button>
+            {menu === 'find' && (
+              <div className="menu find-menu">
+                <CountryPicker countries={countryList} value="" onChange={showCountry} lang={lang} autoFocus />
+              </div>
+            )}
+          </div>
+          <button className={`tool${roads ? ' on' : ''}`} onClick={() => setRoads((r) => !r)} title={t.roadsHint}
+            aria-pressed={roads} aria-label={t.roadsHint}><Icon name="roads" off={!roads} /></button>
+          <button className={`tool${rails ? ' on' : ''}`} onClick={() => setRails((r) => !r)} title={t.railsHint}
+            aria-pressed={rails} aria-label={t.railsHint}><Icon name="rails" off={!rails} /></button>
+          <div className="menu-wrap">
+            <button className={`tool${menu === 'shot' ? ' open' : ''}`} onClick={() => setMenu((m) => (m === 'shot' ? '' : 'shot'))}
+              disabled={shotBusy || !mapReady} title={t.saveImage} aria-label={t.saveImage} aria-expanded={menu === 'shot'}>
+              <Icon name="camera" />
+            </button>
+            {menu === 'shot' && (
+              <div className="menu shot-menu">
+                <button onClick={() => saveImage('view')}><strong>{t.saveView}</strong><span>{t.saveViewHint}</span></button>
+                <button onClick={() => saveImage('world')}><strong>{t.saveWorld}</strong><span>{t.saveWorldHint}</span></button>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="lang" role="group" aria-label="Мова / Language">
           {['uk', 'en'].map((l) => (
-            <button key={l} className={l === lang ? 'on' : ''} onClick={() => setLang(l)}>{l === 'uk' ? 'UA' : 'EN'}</button>
+            <button key={l} className={l === lang ? 'on' : ''} aria-pressed={l === lang} onClick={() => setLang(l)}>{l === 'uk' ? 'UA' : 'EN'}</button>
           ))}
         </div>
       </header>
-      {!mapReady && <div className="loading">{t.loading}</div>}
-      {shotBusy && <div className="loading">{t.saving}</div>}
-      {shotError && <div className="load-error">{shotError}</div>}
-      {loadError && <div className="load-error">{loadError}</div>}
-      {!ADMIN && info && <InfoPanel info={info} countries={state.countries} lang={lang} t={t} onClose={close} />}
+      {!mapReady || (!state && !loadError) ? <div className="busy"><i />{t.loading}</div>
+        : shotBusy && <div className="busy"><i />{t.saving}</div>}
+      {(shotError || loadError) && (
+        <div className="load-error" role="alert">{shotError || loadError}
+          <button onClick={() => { setShotError(''); setLoadError(''); }} aria-label={t.close}><Icon name="close" size={16} /></button>
+        </div>
+      )}
+      {!ADMIN && info && <InfoPanel info={info} countries={state.countries} alliances={state.alliances} lang={lang} t={t}
+        onClose={close} onCountry={showCountry} />}
       {ADMIN && state && mapReady && (
         <Admin state={state} picked={pickedRef.current} pickedInfo={pickedInfo} lang={lang}
           onClearPicked={clearPicked} onPickRegion={pickRegion} onChanged={reload} draw={draw} />
       )}
+      <AskHost />
     </div>
   );
 }

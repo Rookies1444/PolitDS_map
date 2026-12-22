@@ -3,72 +3,40 @@ import {
   whoAmI, onAuthChange, signIn, signOut, updateSectors, updateCountry, setOverlord, saveAlliance, deleteAlliance, createCountry, loadLog, uploadFlag, seedStatus, seedDatabase,
   saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, wipeMap, putStartDrawings, loadSnapshots, restoreSnapshot, restoreDistricts, undo, exportLocal, clearLocal, applyDraw,
 } from './api.js';
+import { createPortal } from 'react-dom';
 import Flag from './Flag.jsx';
+import { ask, CountryPicker, countryName, Icon, Segmented } from './ui.jsx';
 
-const name = (c, lang) => (c ? (lang === 'en' ? c.name_en : c.name_uk) || c.code : '');
+const name = countryName;
 
-/** Country chooser with a search box: type a few letters of the name or the code. */
-export function CountryPicker({ countries, value, onChange, lang, placeholder = 'Пошук країни…', allowNone }) {
-  const [q, setQ] = useState('');
-  const [open, setOpen] = useState(false);
-  const current = countries.find((c) => c.code === value);
-  const needle = q.trim().toLowerCase();
-  // exact code first, then names that start with the text, then anything that contains it
-  const rank = (c) => {
-    if (c.code.toLowerCase() === needle) return 0;
-    if ([c.name_uk, c.name_en].some((x) => x && x.toLowerCase().startsWith(needle))) return 1;
-    return 2;
-  };
-  const list = needle
-    ? countries.filter((c) => [c.code, c.name_uk, c.name_en].some((x) => x && x.toLowerCase().includes(needle)))
-      .sort((a, b) => rank(a) - rank(b))
-    : countries;
-  const choose = (code) => { onChange(code); setQ(''); setOpen(false); };
-  return (
-    <div className="picker">
-      <input
-        value={open ? q : current ? `${name(current, lang)} (${current.code})` : ''}
-        placeholder={placeholder}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        onChange={(e) => { setQ(e.target.value); setOpen(true); }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && list[0]) { e.preventDefault(); choose(list[0].code); }
-          if (e.key === 'Escape') { setOpen(false); e.target.blur(); }
-        }}
-      />
-      {open && (
-        <ul className="picker-list">
-          {allowNone && <li onMouseDown={() => choose('')}><span className="muted">немає</span></li>}
-          {list.slice(0, 60).map((c) => (
-            <li key={c.code} className={c.code === value ? 'on' : ''} onMouseDown={() => choose(c.code)}>
-              <Flag country={c} className="mini" />
-              {name(c, lang)} <span className="muted">{c.code}</span>
-            </li>
-          ))}
-          {!list.length && <li className="muted">Нічого не знайдено</li>}
-        </ul>
-      )}
-    </div>
-  );
+/** Longer help that opens on demand, so the panel is not a wall of text. */
+function Hint({ title = 'Як це працює', children }) {
+  return <details className="hint"><summary>{title}<Icon name="chevron" size={14} /></summary><div>{children}</div></details>;
 }
+
+const TABS = [
+  ['territory', 'Території'], ['draw', 'Межі'], ['front', 'Фронт'],
+  ['country', 'Країни', true], ['alliance', 'Альянси', true], ['people', 'Люди', true], ['log', 'Журнал'],
+];
+const ROLES = { admin: 'адмін', curator: 'куратор' };
 
 export default function Admin({ state, picked, pickedInfo, onClearPicked, onPickRegion, onChanged, lang, draw }) {
   const [me, setMe] = useState(null);
   const [tab, setTabRaw] = useState('territory');
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [folded, setFolded] = useState(false); // phone: only the panel's header, the map is free
   const [toast, setToast] = useState(null); // { text, kind: 'ok' | 'error', id }
   const notify = (text, kind = 'ok') => setToast({ text, kind, id: Date.now() });
   useEffect(() => {
     if (!toast) return undefined;
-    const t = setTimeout(() => setToast(null), toast.kind === 'error' ? 8000 : 4500);
+    const t = setTimeout(() => setToast(null), toast.kind === 'error' ? 10000 : 4500);
     return () => clearTimeout(t);
   }, [toast]);
 
   useEffect(() => {
-    const refresh = () => whoAmI().then(setMe).catch((e) => setError(e.message));
+    const refresh = () => whoAmI().then((m) => { setMe(m); setAuthError(''); }).catch((e) => setAuthError(e.message ?? String(e)));
     refresh();
     return onAuthChange(refresh);
   }, []);
@@ -80,35 +48,55 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
 
   const vassals = useMemo(() => Object.values(state.countries).filter((c) => c.overlord), [state]);
 
-  if (!me) return <aside className="admin">…</aside>;
+  if (!me) {
+    return (
+      <aside className="admin login">
+        <h2>Адмінка</h2>
+        {authError ? (
+          <>
+            <p className="error">Не вдалося перевірити вхід: {authError}</p>
+            <button onClick={() => window.location.reload()}>Спробувати ще раз</button>
+          </>
+        ) : <p className="muted">Перевіряю вхід…</p>}
+      </aside>
+    );
+  }
   if (!me.demo && !me.signedIn) {
     return (
-      <aside className="admin">
+      <aside className="admin login">
         <h2>Адмінка</h2>
         <p className="muted">Увійди через Discord, щоб редагувати карту.</p>
         {me.problem && <p className="error">Вхід не вдався: {me.problem}</p>}
         <button className="primary" onClick={signIn}>Увійти через Discord</button>
+        <a className="back" href={import.meta.env.BASE_URL}>До карти</a>
       </aside>
     );
   }
   if (!me.demo && !me.role) {
     return (
-      <aside className="admin">
+      <aside className="admin login">
         <h2>Адмінка</h2>
         <p>Ти увійшов як {me.name}, але не маєш ролі куратора чи адміна.</p>
         <p className="muted">Discord ID: {me.discordId}. Передай його адміну.</p>
         <button onClick={signOut}>Вийти</button>
+        <a className="back" href={import.meta.env.BASE_URL}>До карти</a>
       </aside>
     );
   }
   const isAdmin = me.role === 'admin';
-  const setTab = (next) => { if (draw.active || draw.points) draw.reset(); setTabRaw(next); };
+  const setTab = async (next) => {
+    setFolded(false);
+    if (next === tab) return;
+    if (draw.points > 0 && !(await ask({
+      title: 'Покинути малюнок?', text: 'Він ще не збережений і зникне.', ok: 'Покинути', danger: true }))) return;
+    if (draw.active || draw.points) draw.reset();
+    setTabRaw(next);
+  };
   const who = me.name ?? 'demo';
 
   /** Runs a change, reloads the map and tells the admin how it went. Returns true on success. */
   const run = async (fn, okText) => {
     setBusy(true);
-    setError('');
     try {
       const result = await fn();
       await onChanged();
@@ -116,9 +104,7 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
       if (text) notify(text);
       return true;
     } catch (e) {
-      const msg = e.message ?? String(e);
-      setError(msg);
-      notify(`Не вдалося: ${msg}`, 'error');
+      notify(`Не вдалося: ${e.message ?? e}`, 'error');
       return false;
     } finally {
       setBusy(false);
@@ -156,53 +142,61 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
     onClearPicked();
   };
 
+  const summary = tab === 'territory' && picked.size > 0 ? `виділено: ${picked.size}` : TABS.find(([id]) => id === tab)[1];
   return (
-    <aside className="admin">
+    <aside className={`admin${folded ? ' folded' : ''}${draw.active ? ' drawing' : ''}`}>
       <div className="admin-head">
         <h2>Адмінка</h2>
-        <span className="role">{me.demo ? 'демо' : me.role}</span>
+        <span className="muted summary">{summary}</span>
+        <span className="role">{me.demo ? 'демо' : ROLES[me.role] ?? me.role}</span>
+        <button className="fold" onClick={() => setFolded((f) => !f)} aria-expanded={!folded}
+          aria-label={folded ? 'Розгорнути панель' : 'Згорнути панель'}><Icon name="chevron" size={20} /></button>
       </div>
+      <nav className="tabs" aria-label="Розділи адмінки">
+        {TABS.filter(([, , adminOnly]) => isAdmin || !adminOnly).map(([id, label]) => (
+          <button key={id} className={tab === id ? 'on' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+            <Icon name={id} size={18} />{label}
+          </button>
+        ))}
+      </nav>
+      <div className="admin-scroll" key={tab}>
       {me.demo && (
-        <p className="note">
+        <p className="note demo">
           Supabase ще не підключений: зміни зберігаються лише в цьому браузері. Їх можна вивантажити у файл.
         </p>
       )}
       {isAdmin && !me.demo && <SeedCard onChanged={onChanged} notify={notify} />}
-      <div className="tabs">
-        <button className={tab === 'territory' ? 'on' : ''} onClick={() => setTab('territory')}>Території</button>
-        <button className={tab === 'draw' ? 'on' : ''} onClick={() => setTab('draw')}>Межі</button>
-        <button className={tab === 'front' ? 'on' : ''} onClick={() => setTab('front')}>Фронт</button>
-        {isAdmin && <button className={tab === 'country' ? 'on' : ''} onClick={() => setTab('country')}>Країни</button>}
-        {isAdmin && <button className={tab === 'alliance' ? 'on' : ''} onClick={() => setTab('alliance')}>Альянси</button>}
-        {isAdmin && <button className={tab === 'people' ? 'on' : ''} onClick={() => setTab('people')}>Люди</button>}
-        <button className={tab === 'log' ? 'on' : ''} onClick={() => setTab('log')}>Журнал</button>
-      </div>
 
       {tab === 'territory' && (
         <div className="admin-body">
           <p className="muted">
-            Клікни по районах на карті, щоб виділити їх (ще раз - зняти). Утримуй Shift і клікни, щоб виділити всю область.
+            Натисни на райони на карті, щоб виділити їх (ще раз - зняти).
+            <span className="mouse-only"> Shift + клік виділяє всю область.</span>
           </p>
           <div className="picked">
-            Виділено: <strong>{picked.size}</strong>
-            {picked.size > 0 && <button className="link" onClick={onClearPicked}>очистити</button>}
+            <div className="picked-head">
+              <span>Виділено: <strong>{districts(picked.size)}</strong></span>
+              {picked.size > 0 && <button className="link" onClick={onClearPicked}>очистити</button>}
+            </div>
+            {pickedInfo.length > 0 && (
+              <ul className="picked-list">
+                {pickedInfo.slice(0, 6).map((p) => (
+                  <li key={p.sid}><span>{p.name}</span>
+                    <span className="muted">{p.owner}{p.controller !== p.owner ? ` / ${p.controller}` : ''}</span></li>
+                ))}
+                {pickedInfo.length > 6 && <li className="muted">і ще {pickedInfo.length - 6}</li>}
+              </ul>
+            )}
+            {pickedInfo.at(-1)?.rid && (
+              <button className="link" onClick={() => onPickRegion(pickedInfo.at(-1).rid)}>
+                + вся область{state.regions?.[pickedInfo.at(-1).rid] ? ` ${state.regions[pickedInfo.at(-1).rid]}` : ''}</button>
+            )}
           </div>
-          {pickedInfo.length > 0 && (
-            <ul className="picked-list">
-              {pickedInfo.slice(0, 8).map((p) => (
-                <li key={p.sid}>{p.name} <span className="muted">({p.owner}{p.controller !== p.owner ? ` / ${p.controller}` : ''})</span></li>
-              ))}
-              {pickedInfo.length > 8 && <li className="muted">і ще {pickedInfo.length - 8}</li>}
-            </ul>
-          )}
-          {pickedInfo.length === 1 && pickedInfo[0].rid && (
-            <button onClick={() => onPickRegion(pickedInfo[0].rid)}>Виділити всю область</button>
-          )}
           <label>
             Країна
             <CountryPicker countries={countries} value={target} onChange={setTarget} lang={lang} />
           </label>
-          <div className="actions">
+          <div className="actions even">
             <button className="primary" disabled={busy || !target || !picked.size} onClick={() => apply('transfer')}
               title="Район стає частиною країни">Передати</button>
             <button disabled={busy || !target || !picked.size} onClick={() => apply('occupy')}
@@ -210,12 +204,15 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
             <button disabled={busy || !picked.size} onClick={() => apply('liberate')}
               title="Контроль повертається власнику">Звільнити</button>
           </div>
-          <div className="actions">
-            <button disabled={busy || !target || !picked.size} onClick={() => apply('vassal')}
-              title="Країни-власники виділених районів стають васалами вибраної країни (колір - відтінок її кольору)">Зробити васалом</button>
-            <button disabled={busy || !picked.size} onClick={() => apply('free')}
-              title="Країни-власники виділених районів більше не васали">Зняти васалітет</button>
-          </div>
+          {picked.size > 0 && !target && <p className="muted small">Щоб передати чи окупувати, вибери країну.</p>}
+          {isAdmin && (
+            <div className="actions even">
+              <button disabled={busy || !target || !picked.size} onClick={() => apply('vassal')}
+                title="Країни-власники виділених районів стають васалами вибраної країни (колір - відтінок її кольору)">Зробити васалом</button>
+              <button disabled={busy || !picked.size} onClick={() => apply('free')}
+                title="Країни-власники виділених районів більше не васали">Зняти васалітет</button>
+            </div>
+          )}
           {isAdmin && (
             <NewCountryFromPicked picked={pickedInfo} state={state} busy={busy}
               onCreate={(country) => run(async () => {
@@ -228,9 +225,11 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
               }, `Країну «${country.name_uk}» (${country.code}) створено, їй передано ${districts(pickedInfo.length)}`)} />
           )}
           {vassals.length > 0 && (
-            <p className="muted">
-              Васали: {vassals.map((c) => `${name(c, lang)} → ${name(state.countries[c.overlord], lang) || c.overlord}`).join('; ')}
-            </p>
+            <Hint title={`Васали (${vassals.length})`}>
+              <ul className="plain">{vassals.map((c) => (
+                <li key={c.code}>{name(c, lang)} → {name(state.countries[c.overlord], lang) || c.overlord}</li>
+              ))}</ul>
+            </Hint>
           )}
         </div>
       )}
@@ -270,17 +269,18 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
       {tab === 'log' && <Log who={who} onUndo={(entry) => run(() => undo(entry, who), 'Зміну скасовано')} />}
       {tab === 'log' && isAdmin && !me.demo && <WipeCard onChanged={onChanged} notify={notify} />}
 
-      {error && <p className="error">{error}</p>}
-      {toast && (
-        <div key={toast.id} className={`toast ${toast.kind}`} role="status" onClick={() => setToast(null)}>
-          <span>{toast.kind === 'ok' ? '✓' : '!'}</span> {toast.text}
-        </div>
-      )}
+      </div>
+      {toast && createPortal(
+        <div key={toast.id} className={`toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} onClick={() => setToast(null)}>
+          <span>{toast.kind === 'ok' ? '✓' : '!'}</span><div>{toast.text}</div>
+        </div>, document.body)}
       <div className="admin-foot">
         {me.demo ? (
           <>
             <button onClick={exportLocal}>Вивантажити зміни</button>
-            <button onClick={() => { if (confirm('Скинути всі локальні зміни?')) { clearLocal(); onChanged(); } }}>Скинути</button>
+            <button onClick={async () => {
+              if (await ask({ title: 'Скинути всі локальні зміни?', ok: 'Скинути', danger: true })) { clearLocal(); onChanged(); }
+            }}>Скинути</button>
           </>
         ) : (
           <button onClick={signOut}>Вийти ({me.name})</button>
@@ -296,14 +296,18 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
   const [form, setForm] = useState(null);
   const [newCode, setNewCode] = useState('');
 
-  useEffect(() => {
+  // Fill the form when another country is chosen or its saved data changed. The map reloads often (someone
+  // moves a district, the bot updates players), and that must not wipe what is being typed here.
+  const saved = useMemo(() => {
     const c = state.countries[code];
-    setForm(c ? {
+    return c ? JSON.stringify({
       name_uk: c.name_uk ?? '', name_en: c.name_en ?? '', color: c.color ?? '#999999', flag_url: c.flag_url ?? '',
       overlord: c.overlord ?? '', population: c.population ?? '', gdp_musd: c.gdp_musd ?? '',
       avg_salary: c.avg_salary ?? '', avg_tax: c.avg_tax ?? '', is_active: c.is_active !== false,
-    } : null);
+    }) : '';
   }, [code, state]);
+  useEffect(() => { setForm(saved ? JSON.parse(saved) : null); }, [code, saved]);
+  const dirty = !!form && JSON.stringify(form) !== saved;
 
   const num = (v) => (v === '' || v == null ? null : Number(v));
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -312,13 +316,12 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
     overlord: form.overlord || null, population: num(form.population), gdp_musd: num(form.gdp_musd),
     avg_salary: num(form.avg_salary), avg_tax: num(form.avg_tax), is_active: form.is_active,
   });
-  const create = () => {
+  const [codeErr, setCodeErr] = useState('');
+  const create = async () => {
     const c = newCode.trim().toUpperCase();
-    if (!/^[A-Z0-9]{3}$/.test(c)) return alert('Код - три латинські літери, як у ніках (наприклад PMR).');
-    if (state.countries[c]) return setCode(c);
-    onSave(c, { name_uk: c, name_en: c, color: '#888888' });
-    setCode(c);
-    setNewCode('');
+    if (!/^[A-Z]{3}$/.test(c)) { setCodeErr('Код - три латинські літери, як у ніках (наприклад PMR).'); return; }
+    setCodeErr('');
+    if (state.countries[c] || await onSave(c, { name_uk: c, name_en: c, color: '#888888' })) { setCode(c); setNewCode(''); }
   };
   const [uploading, setUploading] = useState(false);
   const [flagErr, setFlagErr] = useState('');
@@ -326,7 +329,6 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
     if (!file) return;
     setUploading(true); setFlagErr('');
     try {
-      setForm((f) => ({ ...f, flag_url: '' }));
       const url = await uploadFlag(code, file);
       setForm((f) => ({ ...f, flag_url: url }));
     } catch (e) {
@@ -343,15 +345,23 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
         Країна
         <CountryPicker countries={countries} value={code} onChange={setCode} lang={lang} />
       </label>
-      <div className="row">
-        <input placeholder="Новий код, напр. PMR" value={newCode} onChange={(e) => setNewCode(e.target.value)} maxLength={3} />
-        <button onClick={create}>Створити</button>
-      </div>
+      {!form && (
+        <label>
+          Або створи нову
+          <div className="row">
+            <input placeholder="Код, напр. PMR" value={newCode} maxLength={3} autoComplete="off"
+              onChange={(e) => { setNewCode(e.target.value.toUpperCase()); setCodeErr(''); }}
+              onKeyDown={(e) => { if (e.key === 'Enter') create(); }} />
+            <button disabled={busy || !newCode.trim()} onClick={create}>Створити</button>
+          </div>
+          {codeErr && <p className="error">{codeErr}</p>}
+        </label>
+      )}
       {form && (
         <>
           <div className="row">
             <Flag country={{ ...state.countries[code], color: form.color, flag_url: form.flag_url }} className="flag" />
-            <input type="color" value={form.color} onChange={set('color')} title="Колір на карті" />
+            <label className="inline">Колір на карті<input type="color" value={form.color} onChange={set('color')} /></label>
           </div>
           <label>Назва (UA)<input value={form.name_uk} onChange={set('name_uk')} /></label>
           <label>Назва (EN)<input value={form.name_en} onChange={set('name_en')} /></label>
@@ -369,19 +379,22 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
               readOnly={form.flag_url.startsWith('data:')} placeholder="або посилання https://…" onChange={set('flag_url')} />
             {localPath && <p className="error">Це шлях до файлу на твоєму комп'ютері, інші його не побачать. Натисни «Завантажити з комп'ютера».</p>}
             {flagErr && <p className="error">{flagErr}</p>}
-            <p className="muted">Після вибору прапора натисни «Зберегти» внизу.</p>
           </div>
           <label>
             Сюзерен (для маріонеток і колоній)
             <CountryPicker countries={countries.filter((c) => c.code !== code)} value={form.overlord} allowNone
               placeholder="немає" onChange={(v) => setForm({ ...form, overlord: v })} lang={lang} />
           </label>
-          <label>Населення<input type="number" value={form.population} onChange={set('population')} /></label>
-          <label>ВВП, млн $<input type="number" value={form.gdp_musd} onChange={set('gdp_musd')} /></label>
-          <label>Середня зарплата, $<input type="number" value={form.avg_salary} onChange={set('avg_salary')} /></label>
-          <label>Середній податок на фізособу, %<input type="number" value={form.avg_tax} onChange={set('avg_tax')} /></label>
+          <div className="two"><label>Населення<input type="number" min="0" step="any" inputMode="decimal" value={form.population} onChange={set('population')} /></label>
+          <label>ВВП, млн $<input type="number" min="0" step="any" inputMode="decimal" value={form.gdp_musd} onChange={set('gdp_musd')} /></label></div>
+          <div className="two"><label>Середня зарплата, $<input type="number" min="0" step="any" inputMode="decimal" value={form.avg_salary} onChange={set('avg_salary')} /></label>
+          <label>Податок на фізособу, %<input type="number" min="0" step="any" inputMode="decimal" value={form.avg_tax} onChange={set('avg_tax')} /></label></div>
           <label className="check"><input type="checkbox" checked={form.is_active} onChange={set('is_active')} /> Країна існує</label>
-          <button className="primary" disabled={busy} onClick={save}>Зберегти</button>
+          <div className="save-bar">
+            <button className="primary" disabled={busy || uploading || !dirty || !form.name_uk.trim()} onClick={save}>
+              {busy ? 'Зберігаю…' : dirty ? 'Зберегти' : 'Збережено'}</button>
+            {dirty && <button disabled={busy} onClick={() => setForm(JSON.parse(saved))}>Скасувати</button>}
+          </div>
         </>
       )}
     </div>
@@ -425,7 +438,7 @@ function Log({ onUndo }) {
   const groups = useMemo(() => groupLog(rows ?? []), [rows]);
   if (err) return <p className="error">{err}</p>;
   if (!rows) return <p className="muted">Завантаження…</p>;
-  if (!rows.length) return <p className="muted">Змін ще не було.</p>;
+  if (!rows.length) return <p className="muted empty">Змін ще не було.</p>;
 
   const isUndone = (r) => r.undone || done.has(r.id);
   const time = (t) => new Date(t).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -435,8 +448,10 @@ function Log({ onUndo }) {
     setDone((d) => { const n = new Set(d); for (const r of todo) n.add(r.id); return n; });
     // district changes are undone together, in one save
     const sectors = todo.filter((r) => r.kind === 'sectors');
-    if (sectors.length) await onUndo({ ...sectors[0], undo: sectors.flatMap((r) => r.undo) });
-    for (const r of todo.filter((x) => x.kind !== 'sectors')) await onUndo(r);
+    let ok = true;
+    if (sectors.length) ok = await onUndo({ ...sectors[0], undo: sectors.flatMap((r) => r.undo) });
+    for (const r of todo.filter((x) => x.kind !== 'sectors')) ok = await onUndo(r) && ok;
+    if (!ok) setDone((d) => { const n = new Set(d); for (const r of todo) n.delete(r.id); return n; });
     refresh();
   };
   const toggle = (key) => setOpenKeys((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -451,10 +466,12 @@ function Log({ onUndo }) {
           const canUndo = g.items.some((r) => r.undo && !isUndone(r));
           return (
             <li key={g.key} className={allUndone ? 'undone' : ''}>
-              <div className="log-head" onClick={many ? () => toggle(g.key) : undefined} role={many ? 'button' : undefined}>
-                <span className="muted">{time(g.at)} · {g.who}</span>
-                {many && <span className="count">{open ? '▾' : '▸'} {g.items.length}</span>}
-              </div>
+              {many ? (
+                <button className={`log-head${open ? ' open' : ''}`} aria-expanded={open} onClick={() => toggle(g.key)}>
+                  <span className="muted">{time(g.at)} · {g.who}</span>
+                  <span className="count">{g.items.length}<Icon name="chevron" size={14} /></span>
+                </button>
+              ) : <div className="log-head"><span className="muted">{time(g.at)} · {g.who}</span></div>}
               <div>{groupTitle(g)}</div>
               {allUndone ? <span className="muted">скасовано</span> : canUndo && (
                 <button className="link" onClick={() => undoItems(g.items)}>{many ? 'скасувати все' : 'скасувати'}</button>
@@ -482,110 +499,126 @@ function Log({ onUndo }) {
 
 const BRUSH_SIZES = [[8, 'Малий'], [16, 'Середній'], [32, 'Великий']];
 
+/** The controls while something is being drawn; on a phone they are all that is left of the panel. */
+function DrawControls({ draw, min }) {
+  if (draw.mode === 'freeline') {
+    return (
+      <div className="draw-controls">
+        <p>Проведи лінію по карті<span className="mouse-only">, затиснувши кнопку миші</span>.</p>
+        <button onClick={draw.reset}>Скасувати</button>
+      </div>
+    );
+  }
+  if (draw.mode === 'brush') {
+    const tool = draw.brush.pan ? 'pan' : draw.brush.erase ? 'erase' : 'paint';
+    return (
+      <div className="draw-controls">
+        <Segmented label="Інструмент" value={tool} options={[['paint', 'Пензель'], ['erase', 'Гумка'], ['pan', 'Рухати карту']]}
+          onChange={(v) => draw.setBrush({ erase: v === 'erase', pan: v === 'pan' })} />
+        {draw.points === 0 && draw.strokes === 0 && (
+          <Segmented label="Розмір пензля" value={draw.brush.px} options={BRUSH_SIZES} onChange={(px) => draw.setBrush({ px })} />
+        )}
+        <p className="muted small mouse-only">Права кнопка миші стирає, Ctrl+Z скасовує мазок.</p>
+        <p className="muted small touch-only">Двома пальцями можна наближати карту.</p>
+        <div className="actions even">
+          <button onClick={draw.undoStroke} disabled={!draw.strokes}>Назад</button>
+          <button onClick={draw.reset}>Скасувати</button>
+          <button className="primary" onClick={draw.finish} disabled={!draw.points}>Готово</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="draw-controls">
+      <p>Натискай на карту, щоб ставити точки. Поставлено: <strong>{draw.points}</strong>{draw.points < min && ` (треба ще ${min - draw.points})`}</p>
+      <div className="actions even">
+        <button onClick={draw.undoPoint} disabled={!draw.points}>Назад</button>
+        <button onClick={draw.reset}>Скасувати</button>
+        <button className="primary" onClick={draw.finish} disabled={draw.points < min}>Готово</button>
+      </div>
+    </div>
+  );
+}
+
 function DrawTab({ draw, countries, state, lang, busy, onSave, onRestore }) {
   const [owner, setOwner] = useState('');
   const [mode, setMode] = useState('transfer');
   const [ctrl, setCtrl] = useState('');
   const [title, setTitle] = useState('');
   const [restoreCode, setRestoreCode] = useState('');
-  const brushing = draw.mode === 'brush';
+  const ready = draw.finished && (draw.mode === 'brush' || draw.mode === 'polygon');
   const canSave = draw.finished && owner && (mode === 'transfer' || ctrl);
-  const save = () => onSave({
-    owner, controller: mode === 'transfer' ? owner : ctrl,
-    name: title.trim() || `Нова територія ${(state.custom?.length ?? 0) + 1}`,
-  });
+  const save = async () => {
+    const ok = await onSave({
+      owner, controller: mode === 'transfer' ? owner : ctrl,
+      name: title.trim() || `Нова територія ${drawn.length + 1}`,
+    });
+    if (ok) setTitle('');
+  };
+  // regions that belong to the starting map (Kosovo, Northern Cyprus…) are not the curators' drawings; newest first
+  const drawn = useMemo(() => (state.custom ?? []).filter((c) => c.note !== 'start').reverse(), [state.custom]);
   const restoreCountries = useMemo(() => {
-    const codes = new Set((state.custom ?? []).filter((c) => c.note !== 'start').flatMap((c) => [c.owner, c.controller]));
+    const codes = new Set(drawn.flatMap((c) => [c.owner, c.controller]));
     return countries.filter((c) => codes.has(c.code));
-  }, [countries, state.custom]);
+  }, [countries, drawn]);
   return (
     <div className="admin-body">
-      <p className="muted">
-        Намалюй нову межу пензлем або точками. Намальована ділянка стає окремим регіоном, а райони під нею
-        обрізаються. Дрібні залишки районів приєднуються до сусіднього району. Море ігнорується, тож краї можна вести з запасом.
-      </p>
-      {!draw.active ? (
-        <div className="actions">
-          <button className="primary" onClick={() => draw.start('brush')}>Малювати пензлем</button>
-          <button onClick={() => draw.start('polygon')}>Точками</button>
-        </div>
-      ) : brushing ? (
-        <div className="note">
-          <p className="muted">
-            Малюй, затиснувши кнопку миші (на телефоні - пальцем). Права кнопка або «Гумка» - стерти.
-            Щоб посунути карту, увімкни «Рухати карту» або тягни двома пальцями.
-          </p>
-          <div className="actions">
-            {BRUSH_SIZES.map(([px, label]) => (
-              <button key={px} className={draw.brush.px === px ? 'primary' : ''} disabled={draw.points > 0}
-                title={draw.points > 0 ? 'Розмір пензля задається до першого мазка' : ''}
-                onClick={() => draw.setBrush({ px })}>{label}</button>
-            ))}
+      {draw.active ? <DrawControls draw={draw} min={3} /> : !ready && (
+        <>
+          <p className="muted">Намалюй ділянку, яка перейде до іншої країни.</p>
+          <div className="actions even">
+            <button className="primary" onClick={() => draw.start('brush')}>Пензлем</button>
+            <button onClick={() => draw.start('polygon')}>Точками</button>
           </div>
-          <div className="actions">
-            <button className={draw.brush.erase ? 'primary' : ''} onClick={() => draw.setBrush({ erase: !draw.brush.erase, pan: false })}>Гумка</button>
-            <button className={draw.brush.pan ? 'primary' : ''} onClick={() => draw.setBrush({ pan: !draw.brush.pan })}>Рухати карту</button>
-            <button onClick={draw.clearBrush} disabled={!draw.points}>Очистити</button>
-          </div>
-          <div className="actions">
-            <button className="primary" onClick={draw.finish} disabled={!draw.points}>Готово</button>
-            <button onClick={draw.reset}>Скасувати</button>
-          </div>
-        </div>
-      ) : (
-        <div className="actions">
-          <span>Точок: <strong>{draw.points}</strong></span>
-          <button onClick={draw.undoPoint} disabled={!draw.points}>Назад</button>
-          <button className="primary" onClick={draw.finish} disabled={draw.points < 3}>Готово</button>
-          <button onClick={draw.reset}>Скасувати</button>
-        </div>
+          <Hint>
+            Намальована ділянка стає окремим регіоном, а райони під нею обрізаються. Дрібні залишки приєднуються до
+            сусіднього району. Малюнок зупиняється на кордоні країни, яка забирає територію, і не чіпає море, тож краї
+            можна вести з запасом.
+          </Hint>
+        </>
       )}
       {draw.finished && (draw.mode === 'brush' || draw.mode === 'polygon') && (
         <>
           <label>Назва регіону<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Нова територія" /></label>
           <label>Країна-власник<CountryPicker countries={countries} value={owner} onChange={setOwner} lang={lang} /></label>
-          <div className="actions">
-            <button className={mode === 'transfer' ? 'primary' : ''} onClick={() => setMode('transfer')}>Передати</button>
-            <button className={mode === 'occupy' ? 'primary' : ''} onClick={() => setMode('occupy')}>Окупована</button>
-          </div>
+          <Segmented label="Що з ділянкою" value={mode} onChange={setMode}
+            options={[['transfer', 'Передати власнику'], ['occupy', 'Окупована']]} />
           {mode === 'occupy' && (
             <label>Хто контролює<CountryPicker countries={countries} value={ctrl} onChange={setCtrl} lang={lang} /></label>
           )}
-          <div className="actions">
-            <button className="primary" disabled={busy || !canSave} onClick={save}>{busy ? 'Обрізаю райони…' : 'Зберегти регіон'}</button>
-            {brushing && <button onClick={() => draw.start('brush')} disabled={busy}>Почати заново</button>}
+          <button className="primary" disabled={busy || !canSave} onClick={save}>{busy ? 'Обрізаю райони…' : 'Зберегти регіон'}</button>
+          <div className="actions even">
+            <button onClick={draw.resume} disabled={busy}>Домалювати</button>
+            <button onClick={draw.reset} disabled={busy}>Скасувати</button>
           </div>
         </>
       )}
 
-      <h3>Повернути звичайні райони</h3>
-      <p className="muted">
-        Коли війна закінчилась (наприклад, країну захопили повністю), намальовані регіони країни можна знову
-        перетворити на звичайні райони й області. Кожен обрізаний район стає цілим і дістається тому, хто тримає
-        більшу його частину. Перед цим карта зберігається: повернути її можна в «Журналі» → «Збережені карти».
-      </p>
-      {restoreCountries.length ? (
+      {!ready && drawn.length > 0 && (
         <>
-          <label>Чиї намальовані регіони<CountryPicker countries={restoreCountries} value={restoreCode} onChange={setRestoreCode} lang={lang} /></label>
-          <button disabled={busy || !restoreCode} onClick={() => {
-            if (confirm('Повернути звичайні райони там, де намальовані регіони цієї країни?')) onRestore(restoreCode);
-          }}>{busy ? 'Рахую…' : 'Повернути райони'}</button>
-        </>
-      ) : <p className="muted">Поки немає намальованих регіонів.</p>}
-
-      {state.custom?.length > 0 && (
-        <>
-          <h3>Намальовані регіони</h3>
-          <ul className="log">
-            {state.custom.map((c, i) => (
-              <li key={c.id ?? i}>
-                <strong>{c.name ?? 'Нова територія'}</strong> · {name(state.countries[c.owner], lang) || c.owner}
-                {c.controller !== c.owner && <span className="muted"> · контроль {name(state.countries[c.controller], lang) || c.controller}</span>}
+          <h3>Намальовані регіони <span className="muted">{drawn.length}</span></h3>
+          <ul className="log scroll">
+            {drawn.map((c, i) => (
+              <li key={c.id ?? i} className="line">
+                <span className="grow"><strong>{c.name ?? 'Нова територія'}</strong>
+                  <span className="muted block">{name(state.countries[c.owner], lang) || c.owner}
+                    {c.controller !== c.owner && `, контроль: ${name(state.countries[c.controller], lang) || c.controller}`}</span></span>
                 <button className="link" onClick={() => draw.zoomTo(c.geometry)}>показати</button>
               </li>
             ))}
           </ul>
-          <p className="muted">Скасувати малювання можна в «Журналі».</p>
+          <h3>Повернути звичайні райони</h3>
+          <p className="muted">Прибирає намальовані регіони країни, коли війна закінчилась.</p>
+          <label>Чиї намальовані регіони<CountryPicker countries={restoreCountries} value={restoreCode} onChange={setRestoreCode} lang={lang} /></label>
+          <button disabled={busy || !restoreCode} onClick={async () => {
+            if (await ask({ title: 'Повернути звичайні райони?', ok: 'Повернути',
+              text: `Намальовані регіони країни ${name(state.countries[restoreCode], lang)} знову стануть звичайними районами.` })
+              && await onRestore(restoreCode)) setRestoreCode('');
+          }}>{busy ? 'Рахую…' : 'Повернути райони'}</button>
+          <Hint>
+            Кожен обрізаний район знову стає цілим і дістається тому, хто тримає більшу його частину. Перед цим карта
+            зберігається: адмін може повернути її в «Журналі», у «Збережених картах».
+          </Hint>
         </>
       )}
     </div>
@@ -619,18 +652,18 @@ function NewCountryFromPicked({ picked, state, busy, onCreate }) {
       title="Нова країна, якій одразу передаються виділені райони">Створити країну з виділених</button>;
   }
   const c = code.trim().toUpperCase();
-  const valid = /^[A-Z0-9]{3}$/.test(c) && !state.countries[c] && nameUk.trim();
+  const valid = picked.length > 0 && /^[A-Z]{3}$/.test(c) && !state.countries[c] && nameUk.trim();
   // label in the middle of the picked districts' click points
   const pts = picked.map((p) => p.at).filter(Boolean);
   const label = pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : null;
   return (
     <div className="admin-body new-country">
-      <h3>Нова країна з {picked.length} район(ів)</h3>
+      <h3>Нова країна: {districts(picked.length)}</h3>
       <label>Код (3 літери, як у ніках)<input value={code} maxLength={3} onChange={(e) => setCode(e.target.value)} placeholder="DNR" /></label>
       {state.countries[c] && <p className="error">Код {c} вже зайнятий.</p>}
       <label>Назва (UA)<input value={nameUk} onChange={(e) => setNameUk(e.target.value)} placeholder="Донецька Народна Республіка" /></label>
       <label>Назва (EN)<input value={nameEn} onChange={(e) => setNameEn(e.target.value)} placeholder="Donetsk People's Republic" /></label>
-      <div className="row"><span className="muted">Колір</span><input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></div>
+      <label className="inline">Колір<input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></label>
       <div className="actions">
         <button className="primary" disabled={busy || !valid} onClick={async () => {
           const ok = await onCreate({
@@ -649,27 +682,24 @@ function AllianceEditor({ state, countries, lang, busy, onSave, onDelete }) {
   const [id, setId] = useState('');
   const [form, setForm] = useState(null);
   const [add, setAdd] = useState('');
-  const current = state.alliances.find((a) => a.id === id);
-  useEffect(() => {
-    setForm(current ? { ...current, members: [...current.members] } : null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, state]);
+  // refill the form only when another alliance is chosen or its saved data changed, not on every map reload
+  const found = state.alliances.find((a) => a.id === id);
+  const saved = found ? JSON.stringify(found) : '';
+  useEffect(() => { if (saved) setForm(JSON.parse(saved)); }, [id, saved]);
   const startNew = () => {
-    const nid = 'a' + Date.now().toString(36);
     setId('');
-    setForm({ id: nid, name_uk: '', name_en: '', color: '#3355aa', members: [], isNew: true });
+    setForm({ id: 'a' + Date.now().toString(36), name_uk: '', name_en: '', color: '#3355aa', members: [], isNew: true });
   };
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-  const save = () => {
+  const save = async () => {
     const { isNew, ...a } = form;
-    onSave({ ...a, name_en: a.name_en || a.name_uk });
-    if (isNew) setId(a.id);
+    if (await onSave({ ...a, name_en: a.name_en || a.name_uk })) { setForm({ ...a, name_en: a.name_en || a.name_uk }); setId(a.id); }
   };
   return (
     <div className="admin-body">
       <div className="row">
-        <select value={id} onChange={(e) => setId(e.target.value)}>
-          <option value="">— вибери альянс —</option>
+        <select value={id} aria-label="Альянс" onChange={(e) => { setId(e.target.value); if (!e.target.value) setForm(null); }}>
+          <option value="">{form?.isNew ? 'новий альянс' : 'вибери альянс'}</option>
           {state.alliances.map((a) => <option key={a.id} value={a.id}>{lang === 'en' ? a.name_en : a.name_uk} ({a.members.length})</option>)}
         </select>
         <button onClick={startNew}>Новий</button>
@@ -678,7 +708,7 @@ function AllianceEditor({ state, countries, lang, busy, onSave, onDelete }) {
         <>
           <label>Назва (UA)<input value={form.name_uk} onChange={set('name_uk')} placeholder="Наприклад, Балтійський союз" /></label>
           <label>Назва (EN)<input value={form.name_en} onChange={set('name_en')} /></label>
-          <div className="row"><span className="muted">Колір</span><input type="color" value={form.color} onChange={set('color')} /></div>
+          <label className="inline">Колір<input type="color" value={form.color ?? '#3355aa'} onChange={set('color')} /></label>
           <label>Додати країну
             <CountryPicker countries={countries.filter((c) => !form.members.includes(c.code))} value={add} lang={lang}
               onChange={(code) => { if (code) setForm({ ...form, members: [...form.members, code] }); setAdd(''); }} />
@@ -689,8 +719,8 @@ function AllianceEditor({ state, countries, lang, busy, onSave, onDelete }) {
               return (
                 <li key={code}>
                   <Flag country={c ?? { code }} className="mini" />
-                  {name(c, lang) || code}
-                  <button className="link" onClick={() => setForm({ ...form, members: form.members.filter((m) => m !== code) })}>×</button>
+                  <span className="grow">{name(c, lang) || code}</span>
+                  <button className="link" aria-label={`Прибрати ${name(c, lang) || code}`} onClick={() => setForm({ ...form, members: form.members.filter((m) => m !== code) })}><Icon name="close" size={14} /></button>
                 </li>
               );
             })}
@@ -699,7 +729,10 @@ function AllianceEditor({ state, countries, lang, busy, onSave, onDelete }) {
           <div className="actions">
             <button className="primary" disabled={busy || !form.name_uk.trim()} onClick={save}>Зберегти альянс</button>
             {!form.isNew && (
-              <button disabled={busy} onClick={() => { if (confirm(`Видалити альянс «${form.name_uk}»?`)) { onDelete(form.id); setId(''); } }}>
+              <button disabled={busy} onClick={async () => {
+                if (await ask({ title: `Видалити альянс «${form.name_uk}»?`, text: 'Країни залишаться, зникне лише сам альянс.', ok: 'Видалити', danger: true })
+                  && await onDelete(form.id)) { setId(''); setForm(null); }
+              }}>
                 Видалити</button>
             )}
           </div>
@@ -719,41 +752,32 @@ function FrontTab({ draw, state, busy, onSave, onDelete }) {
   const fronts = state.fronts ?? [];
   return (
     <div className="admin-body">
-      <p className="muted">
-        Лінія фронту - це лише позначка на карті, власників районів вона не змінює.
-        «Від руки» - проведи лінію, затиснувши кнопку миші (на телефоні - пальцем). «Точками» - клікай точки
-        вздовж фронту і заверши подвійним кліком або «Готово».
-      </p>
-      {!(draw.active && drawingLine) ? (
-        <div className="actions">
-          <button className="primary" onClick={() => draw.start('freeline')}>Нова лінія від руки</button>
-          <button onClick={() => draw.start('line')}>Точками</button>
-        </div>
-      ) : draw.mode === 'freeline' ? (
-        <div className="actions">
-          <span className="muted">Веди лінію по карті…</span>
-          <button onClick={draw.reset}>Скасувати</button>
-        </div>
-      ) : (
-        <div className="actions">
-          <span>Точок: <strong>{draw.points}</strong></span>
-          <button onClick={draw.undoPoint} disabled={!draw.points}>Назад</button>
-          <button className="primary" onClick={draw.finish} disabled={draw.points < 2}>Готово</button>
-          <button onClick={draw.reset}>Скасувати</button>
-        </div>
+      {draw.active && drawingLine ? <DrawControls draw={draw} min={2} /> : !(drawingLine && draw.finished) && (
+        <>
+          <p className="muted">Лінія фронту - лише позначка на карті. Власників районів вона не змінює.</p>
+          <div className="actions even">
+            <button className="primary" onClick={() => draw.start('freeline')}>Від руки</button>
+            <button onClick={() => draw.start('line')}>Точками</button>
+          </div>
+        </>
       )}
       {drawingLine && draw.finished && (
         <>
           <label>Назва війни<input value={warName} onChange={(e) => setWarName(e.target.value)} placeholder="Наприклад, Польсько-литовська війна" /></label>
           <ColorChoice value={color} onChange={setColor} />
-          <button className="primary" disabled={busy} onClick={() => onSave({
-            war_name: warName.trim() || 'Фронт', color, geometry: { type: 'LineString', coordinates: draw.coords },
-          })}>Зберегти лінію</button>
+          <div className="actions even">
+            <button className="primary" disabled={busy} onClick={async () => {
+              if (await onSave({
+                war_name: warName.trim() || 'Фронт', color, geometry: { type: 'LineString', coordinates: draw.coords },
+              })) setWarName('');
+            }}>Зберегти лінію</button>
+            <button disabled={busy} onClick={draw.reset}>Скасувати</button>
+          </div>
         </>
       )}
       {fronts.length > 0 && (
         <>
-          <h3>Лінії фронту ({fronts.length})</h3>
+          <h3>Лінії фронту <span className="muted">{fronts.length}</span></h3>
           <ul className="log">
             {fronts.map((f) => (
               <li key={f.id}>
@@ -762,17 +786,17 @@ function FrontTab({ draw, state, busy, onSave, onDelete }) {
                     <input value={editing.war_name} onChange={(e) => setEditing({ ...editing, war_name: e.target.value })} />
                     <ColorChoice value={editing.color} onChange={(c) => setEditing({ ...editing, color: c })} />
                     <div className="actions">
-                      <button className="primary" disabled={busy} onClick={() => { onSave({ ...f, ...editing }); setEditing(null); }}>Зберегти</button>
+                      <button className="primary" disabled={busy} onClick={async () => { if (await onSave({ ...f, ...editing })) setEditing(null); }}>Зберегти</button>
                       <button onClick={() => setEditing(null)}>Скасувати</button>
                     </div>
                   </>
                 ) : (
                   <>
-                    <span className="dot" style={{ background: f.color || FRONT_COLORS[0] }} /> <strong>{f.war_name || 'Фронт'}</strong>
+                    <div className="front-name"><span className="dot" style={{ background: f.color || FRONT_COLORS[0] }} /><strong>{f.war_name || 'Фронт'}</strong></div>
                     <button className="link" onClick={() => draw.zoomTo(f.geometry)}>показати</button>
                     <button className="link" onClick={() => setEditing({ id: f.id, war_name: f.war_name ?? '', color: f.color || FRONT_COLORS[0] })}>змінити</button>
                     <button className="link" disabled={busy}
-                      onClick={() => { if (confirm(`Видалити лінію «${f.war_name || 'Фронт'}»?`)) onDelete(f.id); }}>видалити</button>
+                      onClick={async () => { if (await ask({ title: `Видалити лінію «${f.war_name || 'Фронт'}»?`, ok: 'Видалити', danger: true })) onDelete(f.id); }}>видалити</button>
                   </>
                 )}
               </li>
@@ -806,26 +830,22 @@ function PeopleTab({ me, who, notify }) {
   useEffect(() => { refresh(); }, []);
   const act = async (fn, okText) => {
     setBusy(true); setErr('');
-    try { await fn(); await refresh(); if (okText) notify(okText); } catch (e) { setErr(e.message ?? String(e)); notify(`Не вдалося: ${e.message ?? e}`, 'error'); } finally { setBusy(false); }
+    try { await fn(); await refresh(); if (okText) notify(okText); } catch (e) { notify(`Не вдалося: ${e.message ?? e}`, 'error'); } finally { setBusy(false); }
   };
-  const roleName = (r) => (r === 'admin' ? 'адмін' : 'куратор');
+  const roleName = (r) => ROLES[r] ?? r;
   return (
     <div className="admin-body">
-      <p className="muted">
-        Куратор змінює території, межі й лінії фронту. Адмін може все, зокрема країни, альянси і цей список.
-        Discord ID: у Discord увімкни «Режим розробника» (Налаштування → Розширені), потім ПКМ по людині → «Копіювати ID».
-        Також людина побачить свій ID, якщо увійде в адмінку без ролі.
-      </p>
       <h3>Додати людину</h3>
+      <Hint title="Хто що може і де взяти Discord ID">
+        <p>Куратор змінює території, межі й лінії фронту. Адмін може все, зокрема країни, альянси і цей список.</p>
+        <p>Discord ID: у Discord увімкни «Режим розробника» (Налаштування → Розширені), потім права кнопка по людині →
+          «Копіювати ID». Людина також побачить свій ID, якщо увійде в адмінку без ролі.</p>
+      </Hint>
       <label>Discord ID<input value={form.discord_id} inputMode="numeric" placeholder="123456789012345678"
         onChange={(e) => setForm({ ...form, discord_id: e.target.value })} /></label>
       <label>Хто це (нік, для себе)<input value={form.note} placeholder="Наприклад, Іван"
         onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
-      <div className="actions">
-        {['curator', 'admin'].map((r) => (
-          <button key={r} className={form.role === r ? 'primary' : ''} onClick={() => setForm({ ...form, role: r })}>{roleName(r)}</button>
-        ))}
-      </div>
+      <Segmented label="Роль" value={form.role} options={[['curator', 'Куратор'], ['admin', 'Адмін']]} onChange={(role) => setForm({ ...form, role })} />
       <button className="primary" disabled={busy || !form.discord_id.trim()}
         onClick={() => act(async () => { await saveStaff(form, who); setForm({ discord_id: '', note: '', role: 'curator' }); },
           `${form.note.trim() || form.discord_id.trim()} тепер ${roleName(form.role)}`)}>
@@ -850,7 +870,7 @@ function PeopleTab({ me, who, notify }) {
                         зробити {p.role === 'admin' ? 'куратором' : 'адміном'}
                       </button>
                       <button className="link" disabled={busy}
-                        onClick={() => { if (confirm(`Зняти роль з ${p.note || p.discord_id}?`)) act(() => removeStaff(p.discord_id, who), `З ${p.note || p.discord_id} знято роль`); }}>
+                        onClick={async () => { if (await ask({ title: `Зняти роль з ${p.note || p.discord_id}?`, text: 'Людина більше не зможе редагувати карту.', ok: 'Зняти роль', danger: true })) act(() => removeStaff(p.discord_id, who), `З ${p.note || p.discord_id} знято роль`); }}>
                         зняти роль
                       </button>
                     </>
@@ -892,8 +912,7 @@ function BotSection({ notify }) {
     <>
       <h3>Гравці з Discord</h3>
       <p className="muted">
-        Бот раз на 10 хвилин дивиться, у кого на сервері є роль «Країна», і бере країну з ніку: «SWE | Швеція» → Швеція.
-        Країни без гравця на карті позначені як NPC.
+        Бот раз на 10 хвилин дивиться, у кого на сервері є роль «🌍 | Країни», і бере країну з ніку: «SWE | Швеція».
       </p>
       {status ? (
         <p className={status.ok === false ? 'error' : 'muted'}>
@@ -1012,6 +1031,7 @@ function WipeCard({ onChanged, notify }) {
         }, 'Стартові регіони дозалито')}>Дозалити стартові регіони</button>
       )}
       {err && <p className="error">{err}</p>}
+      {progress && !open && <p className="muted">{progress.label}…</p>}
 
       <h3>Збережені карти</h3>
       {!snaps ? <p className="muted">Завантаження…</p> : !snaps.length ? <p className="muted">Поки немає.</p> : (
@@ -1020,8 +1040,8 @@ function WipeCard({ onChanged, notify }) {
             <li key={s.id}>
               <strong>{when(s.created_at)}</strong> <span className="muted">{noteName(s.note)}</span>
               <div className="actions">
-                <button className="link" disabled={!!progress} onClick={() => {
-                  if (!confirm(`Повернути карту, збережену ${when(s.created_at)}? Поточну карту теж буде збережено.`)) return;
+                <button className="link" disabled={!!progress} onClick={async () => {
+                  if (!(await ask({ title: `Повернути карту від ${when(s.created_at)}?`, text: 'Поточну карту теж буде збережено.', ok: 'Повернути' }))) return;
                   setProgress({ label: 'Повертаю карту', done: 0, total: 1 });
                   step(() => restoreSnapshot(s.id), 'Карту повернуто');
                 }}>повернути цю карту</button>
