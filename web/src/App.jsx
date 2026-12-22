@@ -11,7 +11,7 @@ import {
 } from './mapStyle.js';
 import InfoPanel from './InfoPanel.jsx';
 import { AskHost, CountryPicker, Icon, countryName } from './ui.jsx';
-import { loadRegionGeo, cutWithPolygon, toMP, fromMP, bbox, hit, ownerOutlines, cellAt, cellsAlong, cellRects, cellsToMP, restorePlan } from './geoedit.js';
+import { loadRegionGeo, cutWithPolygon, toMP, fromMP, bbox, hit, ownerOutlines, cellAt, stampAlong, splitCells, fillCells, cellRects, cellsToMP, restorePlan } from './geoedit.js';
 import Admin from './Admin.jsx';
 
 
@@ -123,11 +123,13 @@ export default function App() {
   const [drawMode, setDrawMode] = useState('polygon');
   const drawActiveRef = useRef(false);
   const drawModeRef = useRef('polygon');
-  // brush: painted square cells; size is fixed when painting starts, so zooming keeps one grid
-  const brushRef = useRef({ cells: new Set(), size: null, down: false, last: null, px: 16, erase: false, history: [] });
+  // brush: painted square cells (4 px at the zoom where painting starts, split in four after zooming in);
+  // px is the width of the brush on the screen
+  const brushRef = useRef({ cells: new Set(), size: null, down: false, last: null, px: 12, erase: false, history: [] });
   const [brushTick, setBrushTick] = useState(0); // grows with every change of the painted cells
   const [brushCount, setBrushCount] = useState(0);
-  const [brushOpts, setBrushOpts] = useState({ px: 16, erase: false });
+  const [brushOpts, setBrushOpts] = useState({ px: 12, erase: false });
+  const [fillNote, setFillNote] = useState(''); // why the fill did nothing
   const [menu, setMenu] = useState(''); // open toolbar menu: '', 'shot' or 'find'
   const [shotBusy, setShotBusy] = useState(false);
   const [shotError, setShotError] = useState('');
@@ -294,7 +296,7 @@ export default function App() {
         // Polygon being drawn
         map.addSource('draw', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         map.addLayer({ id: 'draw-fill', type: 'fill', source: 'draw', filter: ['==', ['geometry-type'], 'Polygon'],
-          paint: { 'fill-color': '#ffd400', 'fill-opacity': ['case', ['==', ['get', 'brush'], true], 0.5, 0.25] } });
+          paint: { 'fill-antialias': false, 'fill-color': '#ffd400', 'fill-opacity': ['case', ['==', ['get', 'brush'], true], 0.5, 0.25] } });
         map.addLayer({ id: 'draw-line', type: 'line', source: 'draw', filter: ['!=', ['get', 'brush'], true],
           paint: { 'line-color': '#ffd400', 'line-width': 2.5, 'line-dasharray': [2, 1] } });
         map.addLayer({ id: 'draw-points', type: 'circle', source: 'draw', filter: ['==', ['geometry-type'], 'Point'],
@@ -525,18 +527,19 @@ export default function App() {
     if (!map) return;
     if (drawActive) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
     // the brush and the hand-drawn line use the drag, so the map does not move with one finger / the mouse
-    const dragDraw = drawActive && (drawMode === 'freeline' || (drawMode === 'brush' && !brushOpts.pan));
+    const dragDraw = drawActive && (drawMode === 'freeline' || (drawMode === 'brush' && !brushOpts.pan && !brushOpts.fill));
     if (dragDraw) map.dragPan.disable(); else map.dragPan.enable();
     map.getCanvas().style.cursor = drawActive ? 'crosshair' : '';
-  }, [drawActive, drawMode, brushOpts.pan]);
+  }, [drawActive, drawMode, brushOpts.pan, brushOpts.fill]);
 
   useEffect(() => {
-    brushRef.current.px = brushOpts.px; brushRef.current.erase = brushOpts.erase; brushRef.current.pan = !!brushOpts.pan;
+    brushRef.current.px = brushOpts.px; brushRef.current.erase = brushOpts.erase; brushRef.current.pan = !!brushOpts.pan; brushRef.current.fill = !!brushOpts.fill;
   }, [brushOpts]);
 
   const showBrush = useCallback(() => {
     setBrushCount(brushRef.current.cells.size);
     setBrushTick((n) => n + 1);
+    setFillNote('');
   }, []);
   const emptyBrush = () => {
     Object.assign(brushRef.current, { cells: new Set(), size: null, last: null, down: false, history: [] });
@@ -546,8 +549,8 @@ export default function App() {
   const undoStroke = useCallback(() => {
     const b = brushRef.current;
     if (!b.history.length) return;
-    b.cells = b.history.pop();
-    if (!b.cells.size && !b.history.length) b.size = null; // nothing painted: the brush size can change again
+    Object.assign(b, b.history.pop());
+    if (!b.cells.size && !b.history.length) b.size = null; // nothing painted: the next stroke picks a new grid
     showBrush();
   }, [showBrush]);
 
@@ -559,10 +562,11 @@ export default function App() {
     points: isBrush ? brushCount : drawCoords.length,
     coords: drawCoords,
     brush: brushOpts,
-    setBrush: (patch) => setBrushOpts((o) => ({ ...o, ...patch })),
+    setBrush: (patch) => { setFillNote(''); setBrushOpts((o) => ({ ...o, ...patch })); },
+    note: fillNote,
     start: (mode = 'polygon') => {
       emptyBrush();
-      setBrushOpts((o) => ({ ...o, erase: false, pan: false }));
+      setBrushOpts((o) => ({ ...o, erase: false, pan: false, fill: false }));
       setDrawMode(mode); setDrawCoords([]); setDrawActive(true);
     },
     finish: () => setDrawActive(false),
@@ -572,7 +576,7 @@ export default function App() {
     undoStroke,
     clearBrush: () => {
       if (!brushRef.current.cells.size) return;
-      brushRef.current.history.push(new Set(brushRef.current.cells));
+      brushRef.current.history.push({ cells: brushRef.current.cells, size: brushRef.current.size });
       brushRef.current.cells = new Set(); showBrush();
     },
     reset: () => {
@@ -688,7 +692,7 @@ export default function App() {
       if (drawActiveRef.current) {
         if (drawModeRef.current === 'polygon' || drawModeRef.current === 'line') {
           setDrawCoords((c) => [...c, [e.lngLat.lng, e.lngLat.lat]]);
-        }
+        } else if (drawModeRef.current === 'brush' && brushRef.current.fill) fillAt(e.lngLat);
         return;
       }
       const over = map.queryRenderedFeatures(e.point, { layers: ['custom-fill', 'shapes-fill'] })[0];
@@ -741,16 +745,38 @@ export default function App() {
       if (frame) return;
       frame = requestAnimationFrame(() => { frame = 0; showBrush(); });
     };
+    const remember = (b) => {
+      b.history.push({ cells: b.cells, size: b.size });
+      if (b.history.length > 40) b.history.shift();
+    };
+    const CELL_PX = 4;
     const paintTo = (lngLat, erase) => {
       const b = brushRef.current;
       const p = [lngLat.lng, lngLat.lat];
-      b.size ??= b.px / (512 * 2 ** map.getZoom());
-      const cells = b.last ? cellsAlong(b.last, p, b.size) : [cellAt(p, b.size)];
-      for (const [i, j] of cells) {
+      const world = 512 * 2 ** map.getZoom();
+      b.size ??= CELL_PX / world;
+      const width = Math.min(80, Math.max(1, Math.round(b.px / (b.size * world))));
+      stampAlong(b.last ?? p, p, b.size, width, (i, j) => {
         if (erase) b.cells.delete(`${i},${j}`); else b.cells.add(`${i},${j}`);
-      }
+      });
       b.last = p;
       repaint();
+    };
+    const fillAt = (lngLat) => {
+      const b = brushRef.current;
+      const found = b.size ? fillCells(b.cells, cellAt([lngLat.lng, lngLat.lat], b.size)) : { error: 'open' };
+      if (found.error) {
+        setFillNote({
+          painted: 'Тут уже зафарбовано. Натисни всередині контуру.',
+          open: 'Контур не замкнутий: домалюй його пензлем і спробуй ще раз.',
+          big: 'Ділянка завелика для заливки.',
+        }[found.error]);
+        return;
+      }
+      remember(b);
+      b.cells = new Set(b.cells);
+      for (const key of found) b.cells.add(key);
+      showBrush();
     };
     const dragMode = () => (drawActiveRef.current ? drawModeRef.current : null);
     // the first finger of a pinch has already left a mark: take it back
@@ -763,14 +789,18 @@ export default function App() {
     const down = (e) => {
       const mode = dragMode();
       if (mode !== 'brush' && mode !== 'freeline') return;
-      if (mode === 'brush' && brushRef.current.pan) return; // «Рухати карту»: the drag moves the map
+      if (mode === 'brush' && (brushRef.current.pan || brushRef.current.fill)) return; // the drag moves the map
       const b = brushRef.current;
       if (e.originalEvent.touches && e.originalEvent.touches.length > 1) { cancelStroke(); return; } // two fingers: zoom
       e.preventDefault();
       b.down = true; b.last = null;
       if (mode === 'brush') {
-        b.history.push(new Set(b.cells));
-        if (b.history.length > 40) b.history.shift();
+        remember(b);
+        // after zooming in, go on with smaller cells, so the pixels stay small on the screen
+        const world = 512 * 2 ** map.getZoom();
+        let cells = b.cells;
+        while (b.size && b.size * world >= 2 * CELL_PX && cells.size < 20000) { cells = splitCells(cells); b.size /= 2; }
+        b.cells = cells === b.cells ? new Set(cells) : cells;
       }
       if (mode === 'brush') paintTo(e.lngLat, b.erase || e.originalEvent.button === 2);
       else { setDrawCoords([[e.lngLat.lng, e.lngLat.lat]]); b.lastPx = e.point; }

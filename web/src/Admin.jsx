@@ -497,7 +497,7 @@ function Log({ onUndo }) {
   );
 }
 
-const BRUSH_SIZES = [[8, 'Малий'], [16, 'Середній'], [32, 'Великий']];
+const BRUSH_SIZES = [[4, 'Тонкий'], [12, 'Середній'], [28, 'Товстий']];
 
 /** The controls while something is being drawn; on a phone they are all that is left of the panel. */
 function DrawControls({ draw, min }) {
@@ -510,14 +510,17 @@ function DrawControls({ draw, min }) {
     );
   }
   if (draw.mode === 'brush') {
-    const tool = draw.brush.pan ? 'pan' : draw.brush.erase ? 'erase' : 'paint';
+    const tool = draw.brush.pan ? 'pan' : draw.brush.fill ? 'fill' : draw.brush.erase ? 'erase' : 'paint';
     return (
       <div className="draw-controls">
-        <Segmented label="Інструмент" value={tool} options={[['paint', 'Пензель'], ['erase', 'Гумка'], ['pan', 'Рухати карту']]}
-          onChange={(v) => draw.setBrush({ erase: v === 'erase', pan: v === 'pan' })} />
-        {draw.points === 0 && draw.strokes === 0 && (
+        <Segmented label="Інструмент" value={tool} options={[['paint', 'Пензель'], ['fill', 'Заливка'], ['erase', 'Гумка'], ['pan', 'Рух']]}
+          onChange={(v) => draw.setBrush({ erase: v === 'erase', pan: v === 'pan', fill: v === 'fill' })} />
+        {(tool === 'paint' || tool === 'erase') && (
           <Segmented label="Розмір пензля" value={draw.brush.px} options={BRUSH_SIZES} onChange={(px) => draw.setBrush({ px })} />
         )}
+        {tool === 'fill' && (draw.note
+          ? <p className="error small" role="alert">{draw.note}</p>
+          : <p className="muted small">Обведи ділянку пензлем, а потім натисни всередині контуру.</p>)}
         <p className="muted small mouse-only">Права кнопка миші стирає, Ctrl+Z скасовує мазок.</p>
         <p className="muted small touch-only">Двома пальцями можна наближати карту.</p>
         <div className="actions even">

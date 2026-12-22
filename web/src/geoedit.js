@@ -141,10 +141,32 @@ export function cutWithPolygon(drawn, items, { minShare = 0.3, minKm2 = 15, maxS
       piece = pc.union(piece, s.mp);
     }
   }
+  piece = closeSlits(piece, D, guarded.filter((g) => hit(bbox(g.mp), db)).map((g) => g.mp));
   return {
     piece,
     changes: [...changed].map(([key, mp]) => ({ key, kind: cur.get(key).kind, mp })),
   };
+}
+
+/**
+ * Districts of different regions do not meet exactly, so the new region gets hair-thin slits along the old
+ * borders. A gap inside the drawing that has the new region on nearly all sides is filled; the sea along a
+ * coast has the edge of the drawing on one side and stays out, and so do lakes.
+ */
+function closeSlits(piece, D, blocked) {
+  try {
+    const slits = pc.difference(D, piece, ...blocked).filter((poly) => {
+      const ring = poly[0];
+      let per = 0;
+      const k = Math.cos((ring[0][1] * Math.PI) / 180);
+      for (let i = 1; i < ring.length; i++) per += Math.hypot((ring[i][0] - ring[i - 1][0]) * k, ring[i][1] - ring[i - 1][1]) * 111.32;
+      if (!per || (2 * areaKm2([poly])) / per > 1.5) return false; // wider than about 1.5 km: not a slit
+      return sharedEdge(poly, piece) >= 0.8 * samplesOf(ring).length;
+    });
+    return slits.length ? pc.union(piece, ...slits.map((x) => [x])) : piece;
+  } catch {
+    return piece; // the slits are only a blemish
+  }
 }
 
 export { toMP, fromMP, bbox, hit };
@@ -164,14 +186,88 @@ export function cellAt([lng, lat], size) {
   return [Math.floor(mercX(lng) / size), Math.floor(mercY(lat) / size)];
 }
 
-/** Cells along the way from a to b, so a quick brush stroke leaves no gaps. */
-export function cellsAlong(a, b, size) {
+/** Calls visit(i, j) for the cells of a round brush, `width` cells wide, moved from a to b without gaps. */
+export function stampAlong(a, b, size, width, visit) {
   const [x0, y0] = [mercX(a[0]) / size, mercY(a[1]) / size];
   const [x1, y1] = [mercX(b[0]) / size, mercY(b[1]) / size];
-  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
-  const out = [];
-  for (let k = 0; k <= n; k++) out.push([Math.floor(x0 + ((x1 - x0) * k) / n), Math.floor(y0 + ((y1 - y0) * k) / n)]);
+  const r = width / 2;
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / Math.max(0.5, r / 3)));
+  for (let k = 0; k <= n; k++) {
+    const x = x0 + ((x1 - x0) * k) / n, y = y0 + ((y1 - y0) * k) / n;
+    visit(Math.floor(x), Math.floor(y));
+    if (width <= 1) continue;
+    for (let j = Math.floor(y - r); j <= y + r; j++) {
+      const half = r * r - (j + 0.5 - y) ** 2;
+      if (half <= 0) continue;
+      const w = Math.sqrt(half);
+      for (let i = Math.ceil(x - w - 0.5); i + 0.5 <= x + w; i++) visit(i, j);
+    }
+  }
+}
+
+/** The same painted area on a grid with cells half the size. */
+export function splitCells(cells) {
+  const out = new Set();
+  for (const key of cells) {
+    const [i, j] = key.split(',').map(Number);
+    out.add(`${2 * i},${2 * j}`).add(`${2 * i + 1},${2 * j}`).add(`${2 * i},${2 * j + 1}`).add(`${2 * i + 1},${2 * j + 1}`);
+  }
   return out;
+}
+
+/**
+ * Paint bucket: the empty cells around `at` that the painted outline closes in.
+ * An outline that almost meets is accepted too: gaps up to about 2 * maxGap cells are bridged.
+ * Returns an array of "i,j", or { error: 'painted' | 'open' | 'big' }.
+ */
+export function fillCells(cells, [ci, cj], { maxGap = 4, maxArea = 3e6 } = {}) {
+  if (cells.has(`${ci},${cj}`)) return { error: 'painted' };
+  let i0 = Infinity, j0 = Infinity, i1 = -Infinity, j1 = -Infinity;
+  const pts = [];
+  for (const key of cells) {
+    const [i, j] = key.split(',').map(Number);
+    pts.push([i, j]);
+    if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; if (j > j1) j1 = j;
+  }
+  if (!pts.length || ci < i0 || ci > i1 || cj < j0 || cj > j1) return { error: 'open' };
+  const m = maxGap + 1; // empty frame around the drawing: reaching it means the outline is open
+  const w = i1 - i0 + 1 + 2 * m, h = j1 - j0 + 1 + 2 * m;
+  if (w * h > maxArea) return { error: 'big' };
+  const at = (i, j) => (j - j0 + m) * w + (i - i0 + m);
+  const paint = new Uint8Array(w * h);
+  for (const [i, j] of pts) paint[at(i, j)] = 1;
+  const seed = at(ci, cj);
+  const queue = new Int32Array(w * h);
+  let wall = paint;
+  for (let gap = 0; gap <= maxGap; gap++) {
+    if (gap) { // thicken the outline by one cell
+      const next = wall.slice();
+      for (let k = w; k < w * h - w; k++) if (wall[k]) next[k - 1] = next[k + 1] = next[k - w] = next[k + w] = 1;
+      wall = next;
+      if (wall[seed]) break;
+    }
+    const seen = new Uint8Array(w * h);
+    let head = 0, tail = 0, open = false;
+    queue[tail++] = seed; seen[seed] = 1;
+    while (head < tail && !open) {
+      const k = queue[head++], x = k % w;
+      if (x === 0 || x === w - 1 || k < w || k >= w * h - w) { open = true; break; }
+      for (const n of [k - 1, k + 1, k - w, k + w]) if (!seen[n] && !wall[n]) { seen[n] = 1; queue[tail++] = n; }
+    }
+    if (open) continue;
+    // grow back by as much as the outline was thickened, up to the real paint
+    for (let step = 0, from = 0; step < gap; step++) {
+      const to = tail;
+      for (; from < to; from++) {
+        const k = queue[from];
+        for (const n of [k - 1, k + 1, k - w, k + w]) if (!seen[n] && !paint[n]) { seen[n] = 1; queue[tail++] = n; }
+      }
+    }
+    const out = [];
+    for (let q = 0; q < tail; q++) out.push(`${(queue[q] % w) + i0 - m},${Math.floor(queue[q] / w) + j0 - m}`);
+    return out;
+  }
+  return { error: 'open' };
 }
 
 /** Cells (Set of "i,j") as rectangles: one per row run, which keeps the drawing and the merge fast. */
