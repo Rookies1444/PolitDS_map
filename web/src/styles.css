@@ -123,6 +123,14 @@ select option { background: #1c2027; color: var(--text); }
 }
 .load-error button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; }
 
+/* no connection: which map this is */
+.offline {
+  position: absolute; z-index: 1; top: calc(max(10px, env(safe-area-inset-top)) + var(--ctl) + 10px); left: 50%; transform: translateX(-50%);
+  display: flex; gap: 8px; align-items: center; width: max-content; max-width: calc(100vw - 24px); padding: 6px 12px;
+  border-radius: 8px; background: #3d3319; color: #f8dc93; font-size: 13px;
+}
+.offline .link { color: inherit; font-weight: 600; text-decoration: underline; }
+
 /* ---------- Country card ---------- */
 .panel, .admin {
   position: absolute; z-index: 2; top: calc(max(10px, env(safe-area-inset-top)) + var(--ctl) + 10px); left: 10px;
@@ -371,6 +379,7 @@ span.mini.swatch { width: 14px; height: 14px; border-radius: 50%; margin: 0 3px;
   .admin.drawing :is(.admin-head, .tabs, .admin-foot, .note.demo), .admin.drawing .admin-body > :not(.draw-controls) { display: none; }
   .admin.drawing .admin-scroll { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 
+  .offline { top: calc(max(10px, env(safe-area-inset-top)) + 100px); left: 10px; transform: none; max-width: calc(100vw - 84px); }
   .toast { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 100px); }
   .load-error { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 100px); }
 }

@@ -1,5 +1,5 @@
 -- PolitDS Interactive Map: database schema for Supabase (PostgreSQL).
--- Run this first in the Supabase SQL editor, then seed.sql.
+-- Run this first in the Supabase SQL editor, then seed.sql, wipe.sql, bot.sql and security.sql (last).
 
 -- ---------- Tables ----------
 
@@ -113,10 +113,11 @@ create index if not exists change_log_time_idx on change_log(created_at desc);
 
 -- ---------- Who is editing ----------
 
--- Discord id of the signed-in user (Supabase Auth with the Discord provider).
+-- Discord id of the signed-in user. From auth.identities, NOT from user_metadata in the session: a user can change
+-- that from the browser and would become an admin by writing an admin's id there. See also security.sql.
 create or replace function current_discord_id() returns text
-language sql stable as $$
-  select coalesce(auth.jwt() -> 'user_metadata' ->> 'provider_id', auth.jwt() -> 'user_metadata' ->> 'sub')
+language sql stable security definer set search_path = '' as $$
+  select i.provider_id from auth.identities i where i.user_id = auth.uid() and i.provider = 'discord' limit 1
 $$;
 
 create or replace function staff_role() returns text

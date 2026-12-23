@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   whoAmI, onAuthChange, signIn, signOut, updateSectors, updateCountry, setOverlord, saveAlliance, deleteAlliance, createCountry, loadLog, uploadFlag, seedStatus, seedDatabase,
-  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, wipeMap, putStartDrawings, loadSnapshots, restoreSnapshot, restoreDistricts, undo, exportLocal, clearLocal, applyDraw,
+  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, wipeMap, wipePasswordSet, setWipePassword, loadSnapshots, restoreSnapshot, restoreDistricts, undo, exportLocal, clearLocal, applyDraw,
 } from './api.js';
 import { createPortal } from 'react-dom';
 import Flag from './Flag.jsx';
+import { groupLog, groupTitle, filterLog, sectorsToUndo, changedSince } from './log.js';
 import { ask, CountryPicker, countryName, Icon, Segmented } from './ui.jsx';
 
 const name = countryName;
@@ -66,8 +67,9 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
       <aside className="admin login">
         <h2>Адмінка</h2>
         <p className="muted">Увійди через Discord, щоб редагувати карту.</p>
+        {authError && <p className="error">Вхід не вдався: {authError}</p>}
         {me.problem && <p className="error">Вхід не вдався: {me.problem}</p>}
-        <button className="primary" onClick={signIn}>Увійти через Discord</button>
+        <button className="primary" onClick={() => signIn().catch((e) => setAuthError(e.message ?? String(e)))}>Увійти через Discord</button>
         <a className="back" href={import.meta.env.BASE_URL}>До карти</a>
       </aside>
     );
@@ -293,7 +295,7 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
             `${state.countries[code] ? 'Зміни країни' : 'Країну'} ${patch.name_uk || cname(code)} ${state.countries[code] ? 'збережено' : 'створено'}`)} />
       )}
 
-      {tab === 'log' && <Log who={who} onUndo={(entry) => run(() => undo(entry, who), 'Зміну скасовано')} />}
+      {tab === 'log' && <Log countries={countries} state={state} lang={lang} onUndo={(entry) => run(() => undo(entry, who), 'Зміну скасовано')} />}
       {tab === 'log' && isAdmin && !me.demo && <WipeCard onChanged={onChanged} notify={notify} />}
 
       </div>
@@ -438,41 +440,24 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
   );
 }
 
-/**
- * Changes made in one go (a whole region handed over, a war) arrive as many rows: show them as one line
- * that opens into the list, and only the newest groups until «показати ще».
- */
-function groupLog(rows) {
-  const groups = [];
-  for (const r of rows) {
-    const g = groups[groups.length - 1];
-    const close = g && g.who === r.who && g.kind === r.kind && Math.abs(new Date(g.at) - new Date(r.at)) < 10_000;
-    if (close) g.items.push(r); else groups.push({ key: r.id, who: r.who, kind: r.kind, at: r.at, items: [r] });
-  }
-  return groups;
-}
-
-/** «Mostyska, Stryi, Zolochiv і ще 6: UKR/UKR → GNR/GNR» for a group of district changes. */
-function groupTitle(g) {
-  if (g.items.length === 1) return g.items[0].text;
-  const parts = g.items.map((r) => r.text.split(': '));
-  const sameChange = parts.every((p) => p.length === 2 && p[1] === parts[0][1]);
-  const names = parts.map((p) => p[0]);
-  const list = names.slice(0, 3).join(', ') + (names.length > 3 ? ` і ще ${names.length - 3}` : '');
-  return sameChange ? `${list}: ${parts[0][1]}` : `${g.items.length} змін: ${list}`;
-}
-
 const LOG_PAGE = 25;
 
-function Log({ onUndo }) {
+function Log({ countries, state, lang, onUndo }) {
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState('');
   const [done, setDone] = useState(() => new Set());
   const [openKeys, setOpenKeys] = useState(() => new Set());
   const [shown, setShown] = useState(LOG_PAGE);
-  const refresh = () => loadLog().then(setRows).catch((e) => setErr(e.message));
-  useEffect(() => { refresh(); }, []);
-  const groups = useMemo(() => groupLog(rows ?? []), [rows]);
+  const refresh = () => loadLog().then((r) => { setRows(r); setErr(''); }).catch((e) => setErr(e.message));
+  useEffect(() => { refresh(); }, [state]); // every change of the map is a new line here
+  const [who, setWho] = useState('');
+  const [country, setCountry] = useState('');
+  const people = useMemo(() => [...new Set((rows ?? []).map((r) => r.who))].sort(), [rows]);
+  const groups = useMemo(() => groupLog(filterLog(rows ?? [], { who, country })), [rows, who, country]);
+  const current = (sid) => {
+    const o = String(sid).startsWith('c') ? state.custom?.find((c) => String(c.id) === String(sid)) : state.overrides.find((x) => x.sid === sid);
+    return o ? { owner: o.owner, controller: o.controller } : null;
+  };
   if (err) return <p className="error">{err}</p>;
   if (!rows) return <p className="muted">Завантаження…</p>;
   if (!rows.length) return <p className="muted empty">Змін ще не було.</p>;
@@ -482,11 +467,15 @@ function Log({ onUndo }) {
   const undoItems = async (items) => {
     const todo = items.filter((r) => r.undo && !isUndone(r));
     if (!todo.length) return;
+    const sectorUndo = sectorsToUndo(todo.filter((r) => r.kind === 'sectors'));
+    const later = changedSince(sectorUndo, current);
+    if (later.length && !(await ask({ title: 'Ці райони потім міняли ще раз', danger: true, ok: 'Усе одно скасувати',
+      text: `Районів, які змінили пізніше: ${later.length}. Якщо скасувати, новіші зміни в них теж пропадуть.` }))) return;
     setDone((d) => { const n = new Set(d); for (const r of todo) n.add(r.id); return n; });
     // district changes are undone together, in one save
     const sectors = todo.filter((r) => r.kind === 'sectors');
     let ok = true;
-    if (sectors.length) ok = await onUndo({ ...sectors[0], undo: sectors.flatMap((r) => r.undo) });
+    if (sectors.length) ok = await onUndo({ ...sectors[0], undo: sectorUndo });
     for (const r of todo.filter((x) => x.kind !== 'sectors')) ok = await onUndo(r) && ok;
     if (!ok) setDone((d) => { const n = new Set(d); for (const r of todo) n.delete(r.id); return n; });
     refresh();
@@ -495,6 +484,16 @@ function Log({ onUndo }) {
 
   return (
     <>
+      <div className="two">
+        <label>Хто
+          <select value={who} onChange={(e) => setWho(e.target.value)}>
+            <option value="">Усі</option>
+            {people.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        </label>
+        <label>Країна<CountryPicker countries={countries} value={country} onChange={setCountry} lang={lang} allowNone placeholder="Усі" /></label>
+      </div>
+      {!groups.length && <p className="muted empty">Таких змін немає.</p>}
       <ul className="log compact">
         {groups.slice(0, shown).map((g) => {
           const many = g.items.length > 1;
@@ -989,49 +988,78 @@ function districts(n) {
   return `${n} ${w}`;
 }
 
-/** Shown to an admin while the connected database is empty or was filled only part of the way. */
 const WIPE_WORD = 'ВАЙП';
+
+/** Sets or changes the password that a new wipe asks for. The database keeps only its hash. */
+function WipePassword({ isSet, onDone, notify }) {
+  const [old, setOld] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async (e) => {
+    e.preventDefault();
+    if (next !== again) { setErr('Паролі не збігаються.'); return; }
+    setBusy(true); setErr('');
+    try {
+      await setWipePassword(next, old);
+      notify(isSet ? 'Пароль вайпу змінено' : 'Пароль вайпу задано');
+      onDone();
+    } catch (x) { setErr(x.message ?? String(x)); setBusy(false); }
+  };
+  return (
+    <form className="note" onSubmit={save} autoComplete="off">
+      {isSet && <label>Старий пароль<input type="password" autoComplete="off" value={old} onChange={(e) => setOld(e.target.value)} /></label>}
+      <label>Новий пароль (від 8 символів)<input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></label>
+      <label>Ще раз<input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></label>
+      {err && <p className="error" role="alert">{err}</p>}
+      <div className="actions">
+        <button className="primary" disabled={busy || next.length < 8 || !again || (isSet && !old)}>Зберегти пароль</button>
+        {isSet && <button type="button" onClick={onDone}>Скасувати</button>}
+      </div>
+    </form>
+  );
+}
 
 /** A new wipe: the whole map back to the start. Saved first, so a wipe pressed by mistake can be undone. */
 function WipeCard({ onChanged, notify }) {
-  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState(''); // '', 'wipe' or 'password'
+  const [hasPassword, setHasPassword] = useState(null);
   const [word, setWord] = useState('');
+  const [password, setPassword] = useState('');
   const [resetCountries, setResetCountries] = useState(false);
-  const [progress, setProgress] = useState(null);
+  const [progress, setProgress] = useState(''); // what is running now
   const [err, setErr] = useState('');
-  const [needDrawings, setNeedDrawings] = useState(false);
   const [snaps, setSnaps] = useState(null);
-  const refresh = () => loadSnapshots().then(setSnaps).catch(() => setSnaps([]));
+  const refresh = () => Promise.all([
+    loadSnapshots().then(setSnaps).catch(() => setSnaps([])),
+    wipePasswordSet().then(setHasPassword).catch((e) => setErr(e.message ?? String(e))),
+  ]);
   useEffect(() => { refresh(); }, []);
   const when = (t) => new Date(t).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
   const noteName = (n) => ({ 'before wipe': 'перед вайпом', 'before restore': 'перед відновленням',
     'before restore districts': 'перед поверненням районів' }[n] ?? n);
+  const close = () => { setMode(''); setWord(''); setPassword(''); setErr(''); };
 
-  const step = async (fn, okText) => {
-    setErr('');
+  const step = async (label, fn, okText) => {
+    setErr(''); setProgress(label);
     try {
       await fn();
-      setProgress(null);
       await onChanged();
       await refresh();
       notify(okText);
     } catch (e) {
-      setProgress(null);
       setErr(e.message ?? String(e));
       notify(`Не вдалося: ${e.message ?? e}`, 'error');
-    }
+    } finally { setProgress(''); }
   };
-  const wipe = () => step(async () => {
-    try {
-      await wipeMap({ resetCountries }, (label, done, total) => setProgress({ label, done, total }));
-      setNeedDrawings(false);
-    } catch (e) {
-      // the districts were reset but the starting drawn regions did not all arrive: offer to send them again
-      if (e.stage === 'drawings') setNeedDrawings(true);
-      throw e;
-    }
-    setOpen(false); setWord('');
-  }, 'Новий вайп: карту повернуто до старту. Попередню карту збережено');
+  const wipe = (e) => {
+    e.preventDefault();
+    return step('Зберігаю поточну карту і скидаю', async () => {
+      await wipeMap({ password, resetCountries });
+      close();
+    }, 'Новий вайп: карту повернуто до старту. Попередню карту збережено');
+  };
 
   return (
     <div className="admin-body wipe">
@@ -1040,10 +1068,21 @@ function WipeCard({ onChanged, notify }) {
         Повертає всю карту до старту: райони - стартовим власникам, намальовані регіони, обрізані райони й лінії
         фронту - як на початку. Перед цим база зберігає поточну карту, і її можна повернути нижче.
       </p>
-      {!open ? (
-        <button className="danger" onClick={() => setOpen(true)}>Почати новий вайп…</button>
-      ) : (
-        <div className="note">
+      {hasPassword === false && (
+        <>
+          <p>Вайп захищений паролем, але його ще не задано. Придумай його і дай лише тим, кому довіряєш.</p>
+          <WipePassword isSet={false} onDone={refresh} notify={notify} />
+        </>
+      )}
+      {hasPassword && mode === '' && (
+        <div className="actions">
+          <button className="danger" onClick={() => setMode('wipe')}>Почати новий вайп…</button>
+          <button className="link" onClick={() => setMode('password')}>змінити пароль</button>
+        </div>
+      )}
+      {hasPassword && mode === 'password' && <WipePassword isSet onDone={() => { setMode(''); refresh(); }} notify={notify} />}
+      {hasPassword && mode === 'wipe' && (
+        <form className="note" onSubmit={wipe} autoComplete="off">
           <label className="check">
             <input type="checkbox" checked={resetCountries} onChange={(e) => setResetCountries(e.target.checked)} />
             Також видалити країни, створені за сезон, і зняти всі васалітети
@@ -1051,27 +1090,17 @@ function WipeCard({ onChanged, notify }) {
           <label>Щоб підтвердити, напиши <strong>{WIPE_WORD}</strong>
             <input value={word} onChange={(e) => setWord(e.target.value)} placeholder={WIPE_WORD} autoComplete="off" />
           </label>
-          {progress ? (
-            <div className="progress">
-              <div style={{ width: `${Math.round((100 * progress.done) / Math.max(1, progress.total))}%` }} />
-              <span>{progress.label}</span>
-            </div>
-          ) : (
-            <div className="actions">
-              <button className="danger" disabled={word.trim().toUpperCase() !== WIPE_WORD} onClick={wipe}>Скинути карту</button>
-              <button onClick={() => { setOpen(false); setWord(''); }}>Скасувати</button>
-            </div>
-          )}
-        </div>
+          <label>Пароль вайпу
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
+          </label>
+          <div className="actions">
+            <button className="danger" disabled={!!progress || !password || word.trim().toUpperCase() !== WIPE_WORD}>Скинути карту</button>
+            <button type="button" disabled={!!progress} onClick={close}>Скасувати</button>
+          </div>
+        </form>
       )}
-      {needDrawings && !progress && (
-        <button className="primary" onClick={() => step(async () => {
-          await putStartDrawings(null, (label, done, total) => setProgress({ label, done, total }));
-          setNeedDrawings(false);
-        }, 'Стартові регіони дозалито')}>Дозалити стартові регіони</button>
-      )}
-      {err && <p className="error">{err}</p>}
-      {progress && !open && <p className="muted">{progress.label}…</p>}
+      {err && <p className="error" role="alert">{err}</p>}
+      {progress && <p className="muted">{progress}…</p>}
 
       <h3>Збережені карти</h3>
       {!snaps ? <p className="muted">Завантаження…</p> : !snaps.length ? <p className="muted">Поки немає.</p> : (
@@ -1082,8 +1111,7 @@ function WipeCard({ onChanged, notify }) {
               <div className="actions">
                 <button className="link" disabled={!!progress} onClick={async () => {
                   if (!(await ask({ title: `Повернути карту від ${when(s.created_at)}?`, text: 'Поточну карту теж буде збережено.', ok: 'Повернути' }))) return;
-                  setProgress({ label: 'Повертаю карту', done: 0, total: 1 });
-                  step(() => restoreSnapshot(s.id), 'Карту повернуто');
+                  step('Повертаю карту', () => restoreSnapshot(s.id), 'Карту повернуто');
                 }}>повернути цю карту</button>
               </div>
             </li>
@@ -1094,6 +1122,7 @@ function WipeCard({ onChanged, notify }) {
   );
 }
 
+/** Shown to an admin while the connected database is empty or was filled only part of the way. */
 function SeedCard({ onChanged, notify }) {
   const [status, setStatus] = useState(null);
   const [progress, setProgress] = useState(null); // { label, done, total }

@@ -7,35 +7,33 @@ export const DEM_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrariu
 const NO_OWNER = '#cfcfcf';
 // Sea colour of the server's previous map
 export const WATER = '#4f78b3';
+export const LAND = '#bdb8a6'; // land that belongs to no district
 // Sentinel-2 cloudless 2016 by EOX (CC BY 4.0). The newer years are for non-commercial use only.
 export const SATELLITE_TILES = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg';
 export const SATELLITE_ATTRIBUTION =
   '<a href="https://s2maps.eu" target="_blank">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 &amp; 2017)';
 
-/** Map types: how strongly the country colours cover what is underneath. */
+/**
+ * Map types. The colours of the districts are always opaque: on far zooms small districts are left out of the tiles and
+ * the country layer shows in their place, so see-through colours would have holes or darker spots. Instead, the
+ * satellite picture or a light veil lies over the colours and lets them through. fill: only for hand-drawn regions.
+ */
 export const MAP_TYPES = {
-  political: { fill: 1, relief: 0.25, satellite: false },
-  relief: { fill: 0.72, relief: 0.8, satellite: false },
-  satellite: { fill: 0.3, relief: 0, satellite: true },
+  political: { fill: 1, relief: 0.25, over: null },
+  relief: { fill: 0.72, relief: 0.8, over: 'veil' },
+  satellite: { fill: 0.4, relief: 0, over: 'satellite' },
 };
+export const OVER_OPACITY = { veil: 0.28, satellite: 0.55 };
 
 export function applyMapType(map, type) {
   const t = MAP_TYPES[type] ?? MAP_TYPES.political;
-  if (map.getLayer('satellite')) map.setLayoutProperty('satellite', 'visibility', t.satellite ? 'visible' : 'none');
-  map.setPaintProperty('sectors-fill', 'fill-opacity', t.fill);
-  // the country layer under the districts only fills tiny gaps; with see-through fills it would darken the map
-  if (map.getLayer('countries-fill')) map.setPaintProperty('countries-fill', 'fill-opacity', t.fill >= 1 ? 1 : 0);
-  map.setPaintProperty('sectors-occupied', 'fill-opacity', Math.min(1, t.fill + 0.2));
-  for (const id of ['custom-fill', 'shapes-fill']) if (map.getLayer(id)) map.setPaintProperty(id, 'fill-opacity', t.fill);
-  for (const id of ['custom-occupied', 'shapes-occupied']) {
-    if (map.getLayer(id)) map.setPaintProperty(id, 'fill-opacity', Math.min(1, t.fill + 0.2));
-  }
-  // seam lines in the fill colour only make sense while fills are opaque
-  for (const id of ['custom-edge', 'shapes-edge']) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', t.fill >= 1 ? 'visible' : 'none');
-  }
+  for (const id of Object.keys(OVER_OPACITY)) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', t.over === id ? 'visible' : 'none');
+  if (map.getLayer('custom-fill')) map.setPaintProperty('custom-fill', 'fill-opacity', t.fill);
+  if (map.getLayer('custom-occupied')) map.setPaintProperty('custom-occupied', 'fill-opacity', Math.min(1, t.fill + 0.2));
+  // the seam line in the fill colour only makes sense while the fill is opaque
+  if (map.getLayer('custom-edge')) map.setLayoutProperty('custom-edge', 'visibility', t.fill >= 1 ? 'visible' : 'none');
   if (map.getLayer('relief')) map.setPaintProperty('relief', 'hillshade-exaggeration', t.relief);
-  if (map.getLayer('water-over')) map.setLayoutProperty('water-over', 'visibility', t.satellite ? 'none' : 'visible');
+  if (map.getLayer('water-over')) map.setLayoutProperty('water-over', 'visibility', t.over === 'satellite' ? 'none' : 'visible');
 }
 
 /** Loads the base map and removes real-world borders and country/state names. */
@@ -47,7 +45,7 @@ export async function loadBaseStyle(lang) {
     style = await res.json();
   } catch (e) {
     console.warn('Base map unavailable, using a plain background', e);
-    style = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#b8d4e3' } }] };
+    style = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': WATER } }] };
   }
   style.layers = style.layers.filter((l) => {
     if (l['source-layer'] === 'boundary') return false;

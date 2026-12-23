@@ -1,8 +1,8 @@
 -- PolitDS Interactive Map - a new wipe (map back to the start) with a backup you can return to.
--- Run once in Supabase -> SQL Editor, after schema.sql.
+-- Run once in Supabase -> SQL Editor, after schema.sql; then run security.sql.
 --
--- admin_wipe: saves the current map to `snapshots`, then puts every district back to its starting owner,
---   removes drawn regions, reshaped districts and front lines (the site then sends the starting drawn regions).
+-- start_wipe (security.sql): saves the current map to `snapshots`, then puts every district back to its starting owner,
+--   removes drawn regions, reshaped districts and front lines, puts the starting drawn regions back.
 --   With reset_countries it also removes countries made during the season and resets vassals.
 -- admin_restore: brings a saved map back (for a wipe pressed by mistake).
 -- Only admins can run them; nothing is written to the change log.
@@ -28,9 +28,9 @@ begin
   insert into snapshots (created_by, note, data) values (current_discord_id(), why, jsonb_build_object(
     'sectors', (select coalesce(jsonb_agg(jsonb_build_array(sid, owner, controller)), '[]'::jsonb)
                 from sectors where owner <> orig_owner or controller <> orig_owner),
-    'custom', (select coalesce(jsonb_agg(to_jsonb(c) - 'id'), '[]'::jsonb) from custom_sectors c),
+    'custom', (select coalesce(jsonb_agg(to_jsonb(c) - 'id' order by c.id), '[]'::jsonb) from custom_sectors c),
     'shapes', (select coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb) from sector_shapes s),
-    'fronts', (select coalesce(jsonb_agg(to_jsonb(f) - 'id'), '[]'::jsonb) from front_lines f),
+    'fronts', (select coalesce(jsonb_agg(to_jsonb(f) - 'id' order by f.id), '[]'::jsonb) from front_lines f),
     'countries', (select coalesce(jsonb_agg(to_jsonb(c)), '[]'::jsonb) from countries c),
     'alliance_members', (select coalesce(jsonb_agg(to_jsonb(m)), '[]'::jsonb) from alliance_members m)
   )) returning id into snap;
@@ -38,36 +38,7 @@ begin
 end $$;
 revoke all on function take_snapshot(text) from public, anon, authenticated;
 
--- start: { sectors: [[sid, owner, controller], ...] districts that do not start with their own country,
---          overlords: [{code, overlord}], codes: [country codes of the starting map] }
-create or replace function admin_wipe(start jsonb, reset_countries boolean default false) returns bigint
-language plpgsql security definer set search_path = public as $$
-declare snap bigint;
-begin
-  if is_admin() is not true then raise exception 'Only an admin can start a new wipe'; end if;
-  perform set_config('politds.seeding', 'on', true);
-  snap := take_snapshot('before wipe');
-
-  update sectors set owner = orig_owner, controller = orig_owner, updated_at = now()
-    where owner <> orig_owner or controller <> orig_owner;
-  update sectors s set owner = r->>1, controller = r->>2, updated_at = now()
-    from jsonb_array_elements(start->'sectors') as r where s.sid = r->>0;
-  delete from custom_sectors where true;  -- «where true»: Supabase refuses a DELETE without WHERE
-  delete from sector_shapes where true;  -- «where true»: Supabase refuses a DELETE without WHERE
-  delete from front_lines where true;  -- «where true»: Supabase refuses a DELETE without WHERE
-
-  if reset_countries then
-    update countries set overlord = null where overlord is not null;
-    update countries c set overlord = r.overlord
-      from jsonb_to_recordset(start->'overlords') as r(code text, overlord text) where c.code = r.code;
-    update players set country_code = null, confirmed = false
-      where country_code is not null and not (start->'codes' ? country_code);
-    delete from countries where not (start->'codes' ? code);
-  end if;
-  return snap;
-end $$;
-revoke all on function admin_wipe(jsonb, boolean) from public, anon;
-grant execute on function admin_wipe(jsonb, boolean) to authenticated;
+-- The wipe itself (start_wipe, with a password) is in security.sql.
 
 create or replace function admin_restore(snapshot_id bigint) returns void
 language plpgsql security definer set search_path = public as $$

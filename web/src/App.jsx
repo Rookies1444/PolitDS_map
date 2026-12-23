@@ -5,7 +5,7 @@ import { exportMapImage } from './exportImage.js';
 import { STRINGS, loadLang, saveLang } from './i18n.js';
 import { loadState, subscribe } from './state.js';
 import {
-  DEM_TILES, WATER, SATELLITE_TILES, SATELLITE_ATTRIBUTION, applyMapType, loadBaseStyle, setLabelLanguage,
+  DEM_TILES, WATER, LAND, SATELLITE_TILES, SATELLITE_ATTRIBUTION, OVER_OPACITY, applyMapType, loadBaseStyle, setLabelLanguage,
   ownerExpr, controllerExpr, countryColors, colorExpr, hatchImage, sectorLayers, labelsGeoJSON, labelLayer,
   borderFilter,
 } from './mapStyle.js';
@@ -212,12 +212,11 @@ export default function App() {
         const beforeId = layers.find((l) => ABOVE.includes(l['source-layer']) || l.type === 'symbol')?.id;
         const water = layers.find((l) => l['source-layer'] === 'water' && l.type === 'fill');
         if (water) map.setPaintProperty(water.id, 'fill-color', WATER);
-        if (layers.find((l) => l.id === 'background')) map.setPaintProperty('background', 'background-color', '#bdb8a6');
+        if (layers.find((l) => l.id === 'background')) map.setPaintProperty('background', 'background-color', navigator.onLine === false ? WATER : LAND);
 
         map.addSource('satellite', {
           type: 'raster', tiles: [SATELLITE_TILES], tileSize: 256, maxzoom: 14, attribution: SATELLITE_ATTRIBUTION,
         });
-        map.addLayer({ id: 'satellite', type: 'raster', source: 'satellite', layout: { visibility: 'none' } }, beforeId);
         map.addSource('dem', {
           type: 'raster-dem', tiles: [DEM_TILES], encoding: 'terrarium', tileSize: 256, maxzoom: 12,
           attribution: 'Terrain: Mapzen, AWS',
@@ -248,6 +247,11 @@ export default function App() {
         map.addLayer({ id: 'shapes-occupied', type: 'fill', source: 'custom',
           filter: ['all', ['!', isCustom], ['!=', ['get', 'owner'], ['get', 'controller']]],
           paint: { 'fill-pattern': ['concat', 'hatch-', ['get', 'controller']] } }, 'relief');
+        // over the colours, under the borders (see MAP_TYPES)
+        map.addLayer({ id: 'satellite', type: 'raster', source: 'satellite', layout: { visibility: 'none' },
+          paint: { 'raster-opacity': OVER_OPACITY.satellite } }, 'relief');
+        map.addLayer({ id: 'veil', type: 'fill', source: 'politds', 'source-layer': 'countries', layout: { visibility: 'none' },
+          paint: { 'fill-color': '#f2efe9', 'fill-opacity': OVER_OPACITY.veil } }, 'relief');
         for (const layer of lines.filter((l) => l.id === 'regions-line' || l.id === 'countries-line')) map.addLayer(layer, 'relief');
         map.addLayer({ id: 'custom-fill', type: 'fill', source: 'custom', filter: isCustom,
           paint: { 'fill-color': '#999', 'fill-opacity': 1 } }, 'relief');
@@ -353,9 +357,8 @@ export default function App() {
     const shapes = state.shapes ?? {};
     const hidden = Object.keys(shapes);
     const notHidden = hidden.length ? ['!', ['in', ['get', 'sid'], ['literal', hidden]]] : true;
-    // While fills are opaque the old tile stays under its new shape: that fills the hairline seams between
-    // the shape and the (simplified) neighbouring tiles. With see-through fills it would darken the area.
-    map.setFilter('sectors-fill', mapType === 'political' ? true : notHidden);
+    // In sectors-fill the old tile stays under its new shape: that fills the hairline seams between the shape
+    // and the (simplified) neighbouring tiles.
     for (const id of ['sectors-line', 'sectors-selected']) map.setFilter(id, notHidden);
     map.setFilter('countries-line', borderFilter(state.overrides, hidden));
     map.setFilter('sectors-occupied', ['all', ['!=', owner, controller], notHidden]);
@@ -402,13 +405,21 @@ export default function App() {
       map.getSource('fronts').setData(frontsData);
       map.getSource('front-labels').setData(frontsData);
     }
-  }, [state, mapReady, allianceMembers, lang, overrideBySid, mapType]);
+  }, [state, mapReady, allianceMembers, lang, overrideBySid]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (map && mapReady) applyMapType(map, mapType);
     try { localStorage.setItem('mapType', mapType); } catch {}
   }, [mapType, mapReady]);
+
+  // Without a connection there are no sea tiles from the base map: the empty background has to be the sea then
+  const offline = !!state?.offlineSince;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !map.getLayer('background')) return;
+    map.setPaintProperty('background', 'background-color', offline || navigator.onLine === false ? WATER : LAND);
+  }, [offline, mapReady]);
 
   // roads, railways and their labels from the base map
   useEffect(() => {
@@ -1000,6 +1011,10 @@ export default function App() {
       </header>
       {!mapReady || (!state && !loadError) ? <div className="busy"><i />{t.loading}</div>
         : shotBusy && <div className="busy"><i />{t.saving}</div>}
+      {offline && (
+        <div className="offline" role="status">{t.offline} {new Date(state.offlineSince).toLocaleString(lang === 'en' ? 'en-GB' : 'uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+          <button className="link" onClick={reload}>{t.retry}</button></div>
+      )}
       {(shotError || loadError) && (
         <div className="load-error" role="alert">{shotError || loadError}
           <button onClick={() => { setShotError(''); setLoadError(''); }} aria-label={t.close}><Icon name="close" size={16} /></button>

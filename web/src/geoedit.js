@@ -9,8 +9,16 @@ const geoCache = {};
 export function loadRegionGeo(key) {
   const safe = [...key].map((ch) => (/[A-Za-z0-9_-]/.test(ch) ? ch : '_')).join('');
   geoCache[key] ??= fetch(`${import.meta.env.BASE_URL}data/geo/${safe}.json`)
-    .then((r) => (r.ok ? r.json() : { features: [] }))
-    .catch(() => ({ features: [] }));
+    .then((r) => {
+      if (r.ok) return r.json();
+      if (r.status === 404) return { features: [] }; // no such region
+      throw new Error(`HTTP ${r.status}`);
+    })
+    .catch(() => {
+      // not «no districts»: saving a drawing without them would leave them uncut under it
+      delete geoCache[key];
+      throw new Error('Не вдалося завантажити межі районів. Перевір інтернет і спробуй ще раз.');
+    });
   return geoCache[key];
 }
 
@@ -32,15 +40,18 @@ export function overlaps(drawn, mp) {
   return hit(bbox(D), bbox(mp)) && pc.intersection(D, mp).length > 0;
 }
 
-/** Area in km² (good enough for comparing pieces). */
+const SIN = (lat) => Math.sin((lat * Math.PI) / 180);
+/** Area in km² on the sphere (longitude x sine of latitude keeps areas exact, also for pieces of any size). */
 export function areaKm2(mp) {
   let total = 0;
   for (const poly of mp) {
     poly.forEach((ring, i) => {
       let a = 0;
-      const k = Math.cos((ring[0][1] * Math.PI) / 180);
-      for (let j = 0; j < ring.length - 1; j++) a += ring[j][0] * ring[j + 1][1] - ring[j + 1][0] * ring[j][1];
-      total += (i === 0 ? 1 : -1) * Math.abs(a / 2) * k * 111.32 * 111.32;
+      const [x0] = ring[0], s0 = SIN(ring[0][1]);
+      for (let j = 0; j < ring.length - 1; j++) {
+        a += (ring[j][0] - x0) * (SIN(ring[j + 1][1]) - s0) - (ring[j + 1][0] - x0) * (SIN(ring[j][1]) - s0);
+      }
+      total += (i === 0 ? 1 : -1) * Math.abs(a / 2) * (Math.PI / 180) * 6371.0088 ** 2;
     });
   }
   return total;

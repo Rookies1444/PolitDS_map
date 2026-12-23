@@ -3,7 +3,8 @@
 // GitHub Pages sends each tile as a piece of one big file, and the browser does not keep those pieces,
 // so every zoom out and in again downloaded the same tiles again. Here:
 // - tiles stay in memory for the whole visit (zooming back is instant);
-// - tiles of the far zooms are also kept in the browser's storage, so the next visit starts at once;
+// - tiles of the far zooms are also kept in the browser's storage, so the next visit starts at once
+//   (and works without a connection);
 // - while the user looks at the map, the next zoom of what is on screen is fetched in advance,
 //   and the whole world down to zoom 4 is fetched in the background after the first load.
 import { PMTiles } from 'pmtiles';
@@ -14,12 +15,26 @@ const WORLD_UP_TO_ZOOM = 4;              // prefetched for the whole world after
 const PARALLEL = 4;
 
 export function createTileLoader(url, { cacheName = 'politds-tiles' } = {}) {
-  const pm = new PMTiles(url);
+  let pm = new PMTiles(url);
   const memory = new Map(); // "z/x/y" -> Promise<Uint8Array>, oldest first
   let memoryBytes = 0;
   let store = null;
 
-  const header = pm.getHeader().then(async (h) => {
+  // The header (what is in the file) is kept too: without a connection the stored tiles are found with it
+  const HEADER_KEY = `https://politds.tiles/${cacheName}-header`;
+  async function readHeader() {
+    try {
+      const h = await pm.getHeader();
+      caches.open('politds-tile-headers').then((c) => c.put(HEADER_KEY, new Response(JSON.stringify(h)))).catch(() => {});
+      return h;
+    } catch (e) {
+      const saved = await caches.open('politds-tile-headers').then((c) => c.match(HEADER_KEY)).catch(() => null);
+      if (!saved) throw e;
+      return saved.json();
+    }
+  }
+
+  const header = readHeader().then(async (h) => {
     try {
       // a new map build gets a new store; the old one is removed
       const name = `${cacheName}-${h.tileDataLength}-${h.numTileContents}`;
@@ -40,7 +55,13 @@ export function createTileLoader(url, { cacheName = 'politds-tiles' } = {}) {
       if (hit) return new Uint8Array(await hit.arrayBuffer());
     }
     if (z < h.minZoom || z > h.maxZoom) return new Uint8Array();
-    const resp = await pm.getZxy(z, x, y);
+    let resp;
+    try {
+      resp = await pm.getZxy(z, x, y);
+    } catch (e) {
+      pm = new PMTiles(url); // it remembers a failed read; start clean for when the connection is back
+      throw e;
+    }
     const data = resp ? new Uint8Array(resp.data) : new Uint8Array();
     if (store && z <= STORE_UP_TO_ZOOM) store.put(storeKey(k), new Response(data)).catch(() => {});
     return data;

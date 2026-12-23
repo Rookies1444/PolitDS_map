@@ -49,10 +49,10 @@ export function finishSignIn() {
 const countsPromise = fetch(`${import.meta.env.BASE_URL}data/counts.json`).then((r) => r.json()).catch(() => null);
 
 /** Supabase returns at most 1000 rows per request: read a whole table page by page. */
-async function all(make, order) {
+async function all(make, ...order) {
   const rows = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await make().order(order).range(from, from + 999);
+    const { data, error } = await order.reduce((q, o) => q.order(o), make()).range(from, from + 999);
     if (error) return { data: null, error };
     rows.push(...data);
     if (data.length < 1000) return { data: rows, error: null };
@@ -66,15 +66,54 @@ async function offlineState(counts, withLocalEdits = true) {
   return { ...(withLocalEdits ? applyLocal(base) : base), counts };
 }
 
+// The last map that was read is kept in the browser: without a connection (or when the database is down) the site
+// shows it, with a note since when it is.
+const LAST = 'https://politds.state/last';
+export async function keepState(state) {
+  try {
+    const store = await caches.open('politds-state');
+    await store.put(LAST, new Response(JSON.stringify({ at: new Date().toISOString(), state })));
+  } catch { /* private mode: no copy */ }
+}
+export async function lastState() {
+  try {
+    const hit = await (await caches.open('politds-state')).match(LAST);
+    const { at, state } = await hit.json();
+    return { ...state, offlineSince: at };
+  } catch { return null; }
+}
+
+const WAIT_MS = 15000; // a phone with one bar of signal can wait for an answer for minutes
+
 export async function loadState() {
   finishSignIn(); // also on the map page: keep a sign-in that came back here
   const counts = await countsPromise;
-  if (!supabase) return offlineState(counts);
+  if (!supabase) {
+    try { const s = await offlineState(counts); keepState(s); return s; } catch (e) {
+      const last = await lastState();
+      if (last) return last;
+      throw e;
+    }
+  }
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('База довго не відповідає. Перевір інтернет.')), WAIT_MS); });
+  try {
+    const state = await Promise.race([readDatabase(counts), late]);
+    if (!state.emptyDatabase) keepState(state);
+    return state;
+  } catch (e) {
+    const last = await lastState();
+    if (last) { console.warn('The database is not available, showing the last map', e); return last; }
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+async function readDatabase(counts) {
   const [countries, overrides, alliances, members, regions, players, custom, shapes, fronts] = await Promise.all([
     all(() => supabase.from('countries').select('*'), 'code'),
     all(() => supabase.from('sector_overrides').select('sid, owner, controller, orig'), 'sid'),
     all(() => supabase.from('alliances').select('*'), 'id'),
-    all(() => supabase.from('alliance_members').select('alliance_id, country_code'), 'alliance_id'),
+    all(() => supabase.from('alliance_members').select('alliance_id, country_code'), 'alliance_id', 'country_code'),
     all(() => supabase.from('regions').select('rid, name'), 'rid'),
     all(() => supabase.from('players').select('discord_id, display_name, avatar_url, country_code').eq('confirmed', true), 'discord_id'),
     all(() => supabase.from('custom_sectors').select('id, name, geometry, owner, controller, note'), 'id'),
@@ -133,6 +172,7 @@ export function subscribe(onChangeNow) {
   if (!supabase) return () => {};
   // Many rows change at once (a whole region, a war): reload once, a moment after the last change
   let timer = null;
+  let connected = false;
   const onChange = () => {
     if (realtimePaused) return;
     clearTimeout(timer);
@@ -148,6 +188,24 @@ export function subscribe(onChangeNow) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'front_lines' }, onChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'alliances' }, onChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'players' }, onChange)
-    .subscribe();
-  return () => supabase.removeChannel(channel);
+    .subscribe((status) => {
+      // changes made while the connection was down are not sent again: read everything after it comes back
+      if (status !== 'SUBSCRIBED') return;
+      if (connected) onChange();
+      connected = true;
+    });
+  // a phone puts the page to sleep, and a laptop its lid: catch up when the page is looked at again
+  let hiddenAt = 0;
+  const onVisible = () => {
+    if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt > 30_000) onChange();
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('online', onChange);
+  return () => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('online', onChange);
+    supabase.removeChannel(channel);
+  };
 }

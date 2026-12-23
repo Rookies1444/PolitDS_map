@@ -2,6 +2,7 @@
 // With Supabase: writes go to the database (Row Level Security decides who may write) and the
 // database keeps the change log. Without Supabase: demo mode, edits are kept in this browser only.
 import { supabase, finishSignIn, pauseRealtime } from './state.js';
+import { toEntry } from './log.js';
 
 const KEY = 'politds-local-edits-v1';
 
@@ -38,7 +39,7 @@ function write(data) {
   try {
     localStorage.setItem(KEY, JSON.stringify(data));
   } catch (e) {
-    alert('Не вдалося зберегти в браузері: ' + e.message);
+    throw new Error('Не вдалося зберегти в браузері: ' + e.message);
   }
 }
 
@@ -48,6 +49,19 @@ export function localEdits() {
 
 export const isDemo = () => !supabase;
 
+/** Calls a function of the database (supabase/security.sql) and turns a failure into an understandable error. */
+async function call(fn, args) {
+  const { data, error } = await supabase.rpc(fn, args);
+  if (error?.code === 'PGRST202') throw new Error('База ще не оновлена: виконай supabase/security.sql у Supabase → SQL Editor.');
+  if (error) throw error;
+  return data;
+}
+
+/** Row Level Security skips rows a person may not change without any error: check that something really changed. */
+function mustChange(rows, want = 1) {
+  if ((rows?.length ?? 0) < want) throw new Error('База не прийняла зміну: немає прав або запису вже немає. Онови сторінку.');
+}
+
 /** Who is signed in and with which role. */
 export async function whoAmI() {
   if (!supabase) return { demo: true, role: 'admin', name: 'demo' };
@@ -55,11 +69,13 @@ export async function whoAmI() {
   const { data } = await supabase.auth.getSession();
   const user = data?.session?.user;
   if (!user) return { signedIn: false, problem };
-  const discordId = user.user_metadata?.provider_id ?? user.user_metadata?.sub;
-  const { data: staff } = await supabase.from('staff').select('role').eq('discord_id', discordId).maybeSingle();
+  // only for showing it on the page; the database finds out by itself who is asking
+  const discordId = user.identities?.find((i) => i.provider === 'discord')?.id ?? user.user_metadata?.provider_id;
+  const { data: role, error } = await supabase.rpc('staff_role');
+  if (error) throw error;
   return {
     signedIn: true,
-    role: staff?.role ?? null,
+    role: role ?? null,
     name: user.user_metadata?.full_name ?? user.email,
     avatar: user.user_metadata?.avatar_url,
     discordId,
@@ -76,8 +92,9 @@ export function onAuthChange(cb) {
 }
 
 export async function signIn() {
-  await supabase.auth.signInWithOAuth({ provider: 'discord', // Discord drops the «#admin» part of the address, so say «come back to the admin panel» in the query instead
+  const { error } = await supabase.auth.signInWithOAuth({ provider: 'discord', // Discord drops the «#admin» part of the address, so say «come back to the admin panel» in the query instead
     options: { redirectTo: window.location.origin + window.location.pathname + '?admin' } });
+  if (error) throw error;
 }
 
 export async function signOut() {
@@ -99,7 +116,8 @@ export async function updateSectors(changes, who = 'demo', opts = {}) {
     d.log.unshift({
       id: Date.now() + Math.random(), at: new Date().toISOString(), who, kind: 'sectors', count: changes.length,
       text: (opts.undoOf ? 'Скасування: ' : '') + summarize(changes),
-      undo: opts.undoOf ? null : changes.map((c) => ({ sid: c.sid, ...c.prev })),
+      codes: [...new Set(changes.flatMap((c) => [c.owner, c.controller, c.prev?.owner, c.prev?.controller]).filter(Boolean))],
+      undo: opts.undoOf ? null : changes.map((c) => ({ sid: c.sid, ...c.prev, was: { owner: c.owner, controller: c.controller }, orig: c.orig })),
     });
     if (opts.undoOf) {
       const orig = d.log.find((e) => e.id === opts.undoOf);
@@ -111,9 +129,10 @@ export async function updateSectors(changes, who = 'demo', opts = {}) {
   }
   // hand-drawn regions live in their own table
   for (const c of changes.filter((x) => String(x.sid).startsWith('c'))) {
-    const { error } = await supabase.from('custom_sectors')
-      .update({ owner: c.owner, controller: c.controller }).eq('id', Number(String(c.sid).slice(1)));
+    const { data, error } = await supabase.from('custom_sectors')
+      .update({ owner: c.owner, controller: c.controller }).eq('id', Number(String(c.sid).slice(1))).select('id');
     if (error) throw error;
+    mustChange(data);
   }
   changes = changes.filter((x) => !String(x.sid).startsWith('c'));
   // group rows that get the same values, so each group is one request
@@ -121,9 +140,11 @@ export async function updateSectors(changes, who = 'demo', opts = {}) {
   for (const c of changes) (groups[`${c.owner}|${c.controller}`] ??= []).push(c.sid);
   for (const [k, sids] of Object.entries(groups)) {
     const [owner, controller] = k.split('|');
-    for (let i = 0; i < sids.length; i += 300) {
-      const { error } = await supabase.from('sectors').update({ owner, controller }).in('sid', sids.slice(i, i + 300));
+    for (let i = 0; i < sids.length; i += 100) {
+      const part = sids.slice(i, i + 100); // the ids go into the address of the request, which must not get too long
+      const { data, error } = await supabase.from('sectors').update({ owner, controller }).in('sid', part).select('sid');
       if (error) throw error;
+      mustChange(data, part.length);
     }
   }
 }
@@ -141,14 +162,7 @@ export async function saveAlliance(a, allAlliances, who = 'demo') {
     write(d);
     return;
   }
-  const { error } = await supabase.from('alliances').upsert({ id: a.id, name_uk: a.name_uk, name_en: a.name_en, color: a.color });
-  if (error) throw error;
-  const del = await supabase.from('alliance_members').delete().eq('alliance_id', a.id);
-  if (del.error) throw del.error;
-  if (a.members.length) {
-    const ins = await supabase.from('alliance_members').insert(a.members.map((c) => ({ alliance_id: a.id, country_code: c })));
-    if (ins.error) throw ins.error;
-  }
+  await call('save_alliance', { a: { id: a.id, name_uk: a.name_uk, name_en: a.name_en, color: a.color, members: a.members } });
 }
 
 export async function deleteAlliance(id, allAlliances, who = 'demo') {
@@ -197,20 +211,19 @@ export async function updateCountry(code, patch, who = 'demo') {
 
 export async function loadLog() {
   if (!supabase) return read().log;
-  const { data, error } = await supabase.from('change_log').select('*').order('created_at', { ascending: false }).limit(200);
-  if (error) throw error;
-  return data.map((r) => ({
-    id: r.id,
-    at: r.created_at,
-    who: r.actor_name ?? r.actor ?? '?',
-    kind: r.table_name,
-    text: describeRow(r),
-    undo: r.table_name === 'sectors' && r.before ? [{ sid: r.row_key, owner: r.before.owner, controller: r.before.controller }] : null,
-  }));
+  return (await call('staff_log', { max_rows: 1000 })).map(toEntry);
 }
 
 export async function undo(entry, who) {
   if (!entry.undo) return;
+  if (entry.kind === 'countries') {
+    await updateCountry(entry.undo.code, entry.undo.patch, who);
+    return;
+  }
+  if (entry.kind === 'drawing') {
+    await call('undo_drawing', { log_id: entry.undo });
+    return;
+  }
   if (entry.kind === 'front') {
     await deleteFront(entry.undo, who, { undoOf: entry.id });
     return;
@@ -270,22 +283,11 @@ export async function applyDraw(edit, who = 'demo') {
     write(d);
     return;
   }
-  const { error } = await supabase.from('custom_sectors').insert({
-    name: edit.name, geometry: edit.geometry, owner: edit.owner, controller: edit.controller,
-  });
-  if (error) throw error;
-  for (const ch of edit.changes) {
-    if (ch.kind === 'custom') {
-      const id = Number(String(ch.key).slice(1));
-      const r = ch.geometry
-        ? await supabase.from('custom_sectors').update({ geometry: ch.geometry }).eq('id', id)
-        : await supabase.from('custom_sectors').delete().eq('id', id);
-      if (r.error) throw r.error;
-    } else {
-      const r = await supabase.from('sector_shapes').upsert({ sid: ch.key, geometry: ch.geometry });
-      if (r.error) throw r.error;
-    }
-  }
+  // one step in the database: the region and all cut districts, or nothing
+  await call('save_drawing', { edit: {
+    name: edit.name, owner: edit.owner, controller: edit.controller, geometry: edit.geometry,
+    changes: edit.changes.map(({ key, kind, geometry }) => ({ key, kind, geometry })),
+  } });
 }
 
 /**
@@ -305,25 +307,11 @@ export async function restoreDistricts(plan, who = 'demo') {
     await updateSectors(plan.sectors.map(({ sid, owner, controller, prev, orig }) => ({ sid, owner, controller, prev, orig })), who);
     return;
   }
-  // the change log cannot undo this, so the whole map is saved first (Журнал → Збережені карти)
-  const snap = await supabase.rpc('staff_snapshot', { why: 'before restore districts' });
-  if (snap.error) throw snap.error;
-  for (const ch of plan.custom) {
-    const id = Number(String(ch.id).slice(1));
-    const r = ch.geometry
-      ? await supabase.from('custom_sectors').update({ geometry: ch.geometry }).eq('id', id)
-      : await supabase.from('custom_sectors').delete().eq('id', id);
-    if (r.error) throw r.error;
-  }
-  const sids = plan.sectors.map((x) => x.sid);
-  for (let i = 0; i < sids.length; i += 200) {
-    const { error } = await supabase.from('sector_shapes').delete().in('sid', sids.slice(i, i + 200));
-    if (error) throw error;
-  }
-  const changed = plan.sectors.filter((x) => x.owner !== x.prev.owner || x.controller !== x.prev.controller);
-  if (changed.length) {
-    await updateSectors(changed.map(({ sid, owner, controller, prev, orig }) => ({ sid, owner, controller, prev, orig })), who);
-  }
+  // one step in the database; the whole map is saved first (Журнал → Збережені карти)
+  await call('restore_districts', { plan: {
+    custom: plan.custom.map(({ id, geometry }) => ({ id: String(id), geometry })),
+    sectors: plan.sectors.map(({ sid, owner, controller }) => ({ sid, owner, controller })),
+  } });
 }
 
 /** Hand-drawn territory: a polygon that belongs to `owner` and is held by `controller`. */
@@ -569,58 +557,49 @@ async function seedAll(onProgress) {
 
 // ---------- New wipe / saved maps ----------
 
+/** What the database answers about the wipe password, in words. null = all right. */
+export function passwordProblem(r) {
+  switch (r?.error) {
+    case undefined: return null;
+    case 'unset': return 'Спершу задай пароль вайпу.';
+    case 'length': return 'Пароль: від 8 символів і не довше 36 кириличних або 72 латинських.';
+    case 'locked': return `Забагато неправильних спроб. Спробуй через ${r.minutes} хв.`;
+    default: return `Неправильний пароль. Залишилось спроб: ${r.left}.`;
+  }
+}
+
 /**
- * Puts the map back to the start of a wipe. The database first saves the current map (it can be brought back
- * with restoreSnapshot), then resets the districts and removes drawn regions, reshaped districts and fronts;
- * the starting drawn regions (Kosovo, Northern Cyprus...) are then sent again.
+ * Puts the map back to the start of a wipe, in one step in the database: it checks the password, saves the current
+ * map (restoreSnapshot brings it back), then resets everything. If anything fails, nothing changes.
  * resetCountries: also remove countries made during the season and reset vassals.
  */
-export async function wipeMap({ resetCountries }, onProgress = () => {}) {
+export async function wipeMap({ password, resetCountries }) {
   if (!supabase) throw new Error('Новий вайп працює лише з підключеною базою.');
-  const state = await fetch(`${import.meta.env.BASE_URL}data/state.json`).then((r) => r.json());
+  const res = await fetch(`${import.meta.env.BASE_URL}data/state.json`);
+  if (!res.ok) throw new Error('Не вдалося завантажити стартову карту. Перевір інтернет.');
+  const state = await res.json();
   pauseRealtime(true);
   try {
-    onProgress('Зберігаю поточну карту і скидаю райони', 0, 1);
-    const start = {
+    const r = await call('start_wipe', { password, reset_countries: !!resetCountries, start: {
       sectors: state.overrides.map((o) => [o.sid, o.owner, o.controller]),
       overlords: state.countries.filter((c) => c.overlord).map((c) => ({ code: c.code, overlord: c.overlord })),
       codes: state.countries.map((c) => c.code),
-    };
-    const { data: snapshot, error } = await supabase.rpc('admin_wipe', { start, reset_countries: !!resetCountries });
-    if (error) throw error; // nothing was changed: the database undoes the whole wipe on an error
-    try {
-      await putStartDrawings(state, onProgress);
-    } catch (e) {
-      e.stage = 'drawings'; // the districts are reset, the starting drawn regions did not all arrive
-      throw e;
-    }
-    return { snapshot };
+      custom: (state.custom ?? []).map((c) => ({ name: c.name, owner: c.owner, controller: c.controller, geometry: c.geometry })),
+      shapes: Object.entries(state.shapes ?? {}).map(([sid, sh]) => ({ sid, geometry: sh.geometry })),
+    } });
+    const problem = passwordProblem(r);
+    if (problem) throw new Error(problem);
+    return r;
   } finally {
     pauseRealtime(false);
   }
 }
 
-/** Sends the starting drawn regions and reshaped districts; safe to repeat (nothing is doubled). */
-export async function putStartDrawings(state, onProgress = () => {}) {
-  state ??= await fetch(`${import.meta.env.BASE_URL}data/state.json`).then((r) => r.json());
-  const custom = (state.custom ?? []).map((c) => ({ name: c.name, owner: c.owner, controller: c.controller, geometry: c.geometry }));
-  const shapes = Object.entries(state.shapes ?? {}).map(([sid, sh]) => ({ sid, geometry: sh.geometry }));
-  const total = custom.length + shapes.length;
-  let done = 0;
-  for (const [kind, rows, label] of [['custom', custom, 'Стартові намальовані регіони'], ['shapes', shapes, 'Обрізані райони']]) {
-    for (let i = 0; i < rows.length; i += 25) {
-      onProgress(label, done, total);
-      const batch = rows.slice(i, i + 25);
-      let { error } = await supabase.rpc('admin_seed', { kind, rows: batch });
-      if (error) { // one more try after a pause: usually a dropped connection
-        await new Promise((r) => setTimeout(r, 1500));
-        ({ error } = await supabase.rpc('admin_seed', { kind, rows: batch }));
-        if (error) throw error;
-      }
-      done += batch.length;
-    }
-  }
-  onProgress('Готово', total, total);
+export const wipePasswordSet = () => call('wipe_password_set');
+
+export async function setWipePassword(password, old) {
+  const problem = passwordProblem(await call('set_wipe_password', { new_password: password, old_password: old || null }));
+  if (problem) throw new Error(problem);
 }
 
 /** Saved maps (made before every wipe and every restore), newest first. */
@@ -698,17 +677,4 @@ function summarize(changes) {
     by[k] = (by[k] ?? 0) + 1;
   }
   return Object.entries(by).map(([k, n]) => `${n} р-н(ів) ${k}`).join('; ');
-}
-
-function describeRow(r) {
-  const b = r.before ?? {}, a = r.after ?? {};
-  if (r.table_name === 'sectors') return `${a.name ?? r.row_key}: ${b.owner}/${b.controller} → ${a.owner}/${a.controller}`;
-  const what = !r.before ? 'додано' : !r.after ? 'видалено' : 'змінено';
-  if (r.table_name === 'front_lines') return `Лінія фронту «${a.war_name ?? b.war_name ?? ''}» ${what}`;
-  if (r.table_name === 'staff') {
-    const role = (x) => (x === 'admin' ? 'адмін' : 'куратор');
-    return r.after ? `${a.note || r.row_key}: роль ${role(a.role)}` : `${b.note || r.row_key}: роль знято`;
-  }
-  if (r.table_name === 'countries') return `Країна ${r.row_key} ${what}`;
-  return `${r.table_name} ${r.row_key} ${what}`;
 }

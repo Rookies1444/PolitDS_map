@@ -71,16 +71,27 @@ Deno.serve(async (req) => {
     auth: { persistSession: false },
   });
 
+  // Anyone can call this address (the timer has no sign-in), so names and roles are told only to curators and admins
+  const auth = req.headers.get('Authorization') ?? '';
+  let staff = false;
+  if (/^Bearer ey/.test(auth)) {
+    const asCaller = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY') ?? '', {
+      auth: { persistSession: false }, global: { headers: { Authorization: auth } },
+    });
+    staff = (await asCaller.rpc('is_staff')).data === true;
+  }
+  const answer = (body: Record<string, unknown>, status = 200) => reply(staff ? body : { ok: body.ok ?? true }, status);
+
   const { data: last } = await db.from('bot_status').select('*').eq('id', 1).maybeSingle();
   if (last?.started_at && Date.now() - new Date(last.started_at).getTime() < MIN_GAP_MS) {
-    return reply({ skipped: true, status: last });
+    return answer({ skipped: true, status: last });
   }
   await db.from('bot_status').upsert({ id: 1, started_at: new Date().toISOString() });
 
-  const finish = async (fields: Record<string, unknown>, status = 200) => {
+  const finish = async (fields: Record<string, unknown>) => {
     const row = { id: 1, finished_at: new Date().toISOString(), ...fields };
     await db.from('bot_status').upsert(row);
-    return reply(row, status);
+    return row;
   };
 
   try {
@@ -125,15 +136,33 @@ Deno.serve(async (req) => {
       });
     }
 
+    // one country, two players: the map can show only one of them, so tell the admins
+    const byCode: Record<string, any[]> = {};
+    for (const p of players) if (p.country_code) (byCode[p.country_code] ??= []).push(p);
+    for (const [code, list] of Object.entries(byCode)) {
+      if (list.length > 1) {
+        for (const p of list) unmatched.push({ name: p.display_name, nick: code, reason: `країну ${code} мають одразу ${list.length} гравці` });
+      }
+    }
+
     if (players.length) {
       const { error } = await db.from('players').upsert(players);
       if (error) throw error;
     }
     // people who lost the role or left the server are no longer players
     const keep = new Set(players.map((p) => p.discord_id));
-    const { data: old } = await db.from('players').select('discord_id');
-    const gone = (old ?? []).map((p) => p.discord_id).filter((id) => !keep.has(id));
-    if (gone.length) await db.from('players').delete().in('discord_id', gone);
+    const old: string[] = [];
+    for (let from = 0; ; from += 1000) { // at most 1000 rows come at once
+      const { data, error } = await db.from('players').select('discord_id').order('discord_id').range(from, from + 999);
+      if (error) throw error;
+      old.push(...data.map((p) => p.discord_id));
+      if (data.length < 1000) break;
+    }
+    const gone = old.filter((id) => !keep.has(id));
+    for (let i = 0; i < gone.length; i += 100) { // the ids go into the address of the request: keep it short
+      const { error } = await db.from('players').delete().in('discord_id', gone.slice(i, i + 100));
+      if (error) throw error;
+    }
 
     // For checking the setup: which roles do people with a country nickname have?
     const roleName = Object.fromEntries(roles.map((r) => [r.id, r.name]));
@@ -147,14 +176,13 @@ Deno.serve(async (req) => {
     const commonRoles = Object.entries(byRole).sort((a, b) => b[1] - a[1]).slice(0, 8);
     console.log(JSON.stringify({ role: role.name, countryNicks, commonRoles }));
 
-    return await finish({
+    const row = await finish({
       ok: true, error: null, members: members.length, players: players.filter((p) => p.confirmed).length,
       removed: gone.length, unmatched,
-    }).then(async (res) => {
-      const body = await res.json();
-      return reply({ ...body, role: role.name, countryNicks, commonRoles });
     });
+    return answer({ ...row, role: role.name, countryNicks, commonRoles });
   } catch (e) {
-    return await finish({ ok: false, error: (e as Error).message ?? String(e) }, 500);
+    const row = await finish({ ok: false, error: (e as Error).message ?? String(e) });
+    return answer(row, 500);
   }
 });
