@@ -8,7 +8,7 @@ do $$ begin
 create schema auth; create schema storage; create schema extensions;
 create extension pgcrypto with schema extensions;
 grant usage on schema auth, storage, extensions to anon, authenticated, service_role;
-create table auth.users (id uuid primary key default gen_random_uuid(), raw_user_meta_data jsonb);
+create table auth.users (id uuid primary key default gen_random_uuid(), raw_user_meta_data jsonb, last_sign_in_at timestamptz);
 create table auth.identities (provider_id text not null, user_id uuid not null references auth.users(id), identity_data jsonb not null,
   provider text not null, unique (provider_id, provider));
 create function auth.jwt() returns jsonb language sql stable as

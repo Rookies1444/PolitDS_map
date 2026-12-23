@@ -91,6 +91,8 @@ select t(w) , touches(w || ' cannot move districts', $q$update sectors set owner
   fails(w || ' cannot draw', $q$select save_drawing('{"geometry": {"type": "Polygon", "coordinates": []}, "owner": "UKR", "controller": "UKR"}')$q$),
   fails(w || ' cannot restore districts', $q$select restore_districts('{}')$q$),
   fails(w || ' cannot save alliances', $q$select save_alliance('{"id": "x", "name_uk": "x", "name_en": "x", "color": "#000000", "members": []}')$q$),
+  fails(w || ' cannot move many districts', $q$select move_districts('[]')$q$),
+  fails(w || ' cannot see the owner page', $q$select owner_overview()$q$),
   fails(w || ' cannot set the wipe password', $q$select set_wipe_password('hackhack1')$q$),
   fails(w || ' cannot wipe', $q$select start_wipe('x', '{}')$q$),
   fails(w || ' cannot restore a saved map', 'select admin_restore(1)'),
@@ -166,6 +168,32 @@ select fails('the last admin cannot be demoted', $q$update staff set role = 'cur
 select works('a second admin is added', $q$insert into staff values ('555555555555555555', 'admin', 'Second')$q$);
 select touches('... and removed', $q$delete from staff where discord_id = '555555555555555555'$q$, 1);
 
+-- ---------- many districts in one step ----------
+insert into mem values ('before moves', map_state());
+create temp table many as select sid, row_number() over (order by sid) as n from (select sid from sectors where owner = 'BRA' and controller = 'BRA' and orig_owner = 'BRA' order by sid limit 3000) x;
+grant all on many to public;
+create function moved(a text, b text, cut int default 3000) returns jsonb language sql as $$
+  select jsonb_agg(jsonb_build_object('owner', o, 'controller', c, 'sids', (select jsonb_agg(sid) from many where n between lo and hi)))
+  from (values (a, a, 1, cut / 2), (a, b, cut / 2 + 1, cut)) v(o, c, lo, hi) $$;
+select t('curator');
+select same('3000 districts move in one step', move_districts(moved('LTU', 'POL'))::text, '3000');
+select same('... to the right hands', (select count(*) filter (where owner = 'LTU' and controller = 'LTU') || '/' || count(*) filter (where owner = 'LTU' and controller = 'POL') from sectors where sid in (select sid from many)), '1500/1500');
+select same('... each is in the log, at one moment', (select count(*) || '/' || count(distinct created_at) from change_log where table_name = 'sectors' and after->>'owner' = 'LTU' and after->>'orig_owner' = 'BRA'), '3000/1');
+select same('the log is read page by page', (with recursive p as (
+  select 1 as n, (select min(id) from staff_log(1000)) as last, (select count(*) from staff_log(1000)) as c
+  union all select n + 1, (select min(id) from staff_log(1000, p.last)), (select count(*) from staff_log(1000, p.last)) from p where n < 3)
+  select sum(c) || '/' || (select count(*) from change_log where id >= (select min(last) from p)) from p), '3000/3000');
+select fails('one unknown district: nothing moves', $q$select move_districts(moved('POL', 'POL') || '[{"owner": "POL", "controller": "POL", "sids": ["nope"]}]')$q$, '%Карта змінилась%');
+select fails('an unknown country: nothing moves', $q$select move_districts(moved('QQQ', 'QQQ'))$q$);
+select same('... really', (select count(*)::text from sectors where owner = 'LTU' and sid in (select sid from many)), '3000');
+select same('back again, all is as before', move_districts(moved('BRA', 'BRA'))::text || (map_state() = (select v from mem where k = 'before moves')), '3000true');
+select same('a hand-drawn region moves too', move_districts(jsonb_build_array(jsonb_build_object('owner', 'POL', 'controller', 'POL', 'sids', jsonb_build_array('c' || (select min(id) from custom_sectors)))))::text, '1');
+select same('... to its new owner', (select owner from custom_sectors order by id limit 1), 'POL');
+reset role; update custom_sectors c set owner = l.before->>'owner', controller = l.before->>'controller' from change_log l
+  where l.id = (select max(id) from change_log where table_name = 'custom_sectors') and c.id = l.row_key::bigint;
+select same('(the region is given back)', map_state(), (select v from mem where k = 'before moves'));
+select t('admin');
+
 -- ---------- wipe password ----------
 insert into mem values ('season map', map_content());
 select same('no password yet', wipe_password_set()::text, 'false');
@@ -208,6 +236,42 @@ reset role;
 do $$ begin for i in 1..15 loop perform take_snapshot('before restore'); end loop; end $$;
 select same('old snapshots are removed', (select count(*)::text from snapshots where note = 'before restore'), '10');
 select same('... but not of other kinds', (select count(*)::text from snapshots where note = 'before wipe'), '1');
+
+-- ---------- owner ----------
+update auth.users set last_sign_in_at = '2026-01-02 03:04:05+00' where id = '00000000-0000-0000-0000-00000000000b';
+select t('curator'); select fails('a curator cannot see the owner page', 'select owner_overview()', '%лише для власників%');
+select fails('a curator cannot become the owner', $q$insert into staff values ('222222222222222222', 'owner', 'me') on conflict (discord_id) do update set role = excluded.role$q$);
+select t('admin');
+select same('no owner yet: an admin sees the page', owner_overview()->>'has_owner', 'false');
+select fails('an admin cannot make himself the owner', $q$update staff set role = 'owner' where discord_id = '111111111111111111'$q$, '%лише власник%');
+select fails('... nor add one', $q$insert into staff values ('666666666666666666', 'owner', 'x')$q$, '%лише власник%');
+reset role; select set_config('request.jwt.claims', '', false);
+select works('the first owner is named in the SQL editor', $q$insert into staff values ('333333333333333333', 'owner', 'Owner')$q$);
+select t('admin');
+select fails('now admins do not see the page', 'select owner_overview()', '%лише для власників%');
+select fails('an admin cannot remove the owner', $q$delete from staff where discord_id = '333333333333333333'$q$, '%лише власник%');
+select fails('an admin cannot demote the owner', $q$update staff set role = 'curator' where discord_id = '333333333333333333'$q$, '%лише власник%');
+select fails('... nor through «add a person»', $q$insert into staff values ('333333333333333333', 'curator', 'x') on conflict (discord_id) do update set role = excluded.role$q$, '%лише власник%');
+select works('an admin still adds curators', $q$insert into staff values ('777777777777777777', 'curator', 'New')$q$);
+select t('viewer');
+select same('the owner is staff and an admin', is_staff()::text || is_admin()::text, 'truetrue');
+create temp table o as select owner_overview() as j;
+select same('the page lists the whole team, owners first', (select string_agg(x->>'role', ',') from o, jsonb_array_elements(j->'staff') x), 'owner,admin,curator,curator');
+select same('... with real names', (select x->>'name' from o, jsonb_array_elements(j->'staff') x where x->>'discord_id' = '222222222222222222'), 'Curator');
+select same('... the last sign-in', (select x->>'last_sign_in' from o, jsonb_array_elements(j->'staff') x where x->>'discord_id' = '222222222222222222') is not null || '', 'true');
+select same('a big move is one action', (select ((x->>'week')::int < 30)::text from o, jsonb_array_elements(j->'staff') x where x->>'discord_id' = '222222222222222222'), 'true');
+select same('30 days of activity, today is not empty', (select jsonb_array_length(j->'days') || ((j->'days'->29->>'actions')::int > 0)::text from o), '30true');
+select same('important events: the newest is the new curator', (select j->'events'->0->>'row_key' from o), '777777777777777777');
+select same('the numbers of the map', (select (j->'map'->>'occupied') from o), (select count(*)::text from sectors where owner <> controller));
+select same('no secret in the answer', (select (j::text ~ '\$2a|hash')::text from o), 'false');
+select same('the owner sets a new wipe password without the old one', set_wipe_password('Забув-старий')->>'ok', 'true');
+select fails('the last owner stays', $q$update staff set role = 'admin' where discord_id = '333333333333333333'$q$, '%останній власник%');
+select works('the owner names another owner', $q$update staff set role = 'owner' where discord_id = '111111111111111111'$q$);
+select works('... and may then leave', $q$delete from staff where discord_id = '333333333333333333'$q$);
+select t('viewer'); select same('a former owner is nobody', is_staff()::text, 'false');
+select t('admin'); select touches('the new owner removes curators', $q$delete from staff where role = 'curator'$q$, 2);
+select same('people who edited and are no longer staff are shown', (select string_agg(x->>'discord_id', ',' order by x->>'discord_id') from jsonb_array_elements(owner_overview()->'former') x), '222222222222222222,333333333333333333');
+reset role;
 
 \echo
 select case when ok then 'ok    ' else 'FAILED' end || ' ' || what || case when ok then '' else ' -> ' || detail end from t_results where not ok order by n;

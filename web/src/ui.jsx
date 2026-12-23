@@ -1,5 +1,5 @@
 // Small shared interface parts: icons, a confirmation dialog, a segmented switch, the country chooser.
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Flag from './Flag.jsx';
 
@@ -17,6 +17,14 @@ const PATHS = {
   country: <path d="M6 21V4M6 5h12l-2.5 4L18 13H6" />,
   alliance: <><circle cx="8" cy="9" r="4" /><circle cx="16" cy="9" r="4" /><circle cx="12" cy="15.5" r="4" /></>,
   people: <><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1-4 4-6 7.5-6s6.5 2 7.5 6" /></>,
+  pipette: <><circle cx="12" cy="12" r="6.5" /><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5" /></>,
+  one: <path d="M6 3l13 7-6 2-2 6z" />,
+  region: <><path d="M4 7l6-3 4 3 6-2v11l-6 4-5-3-5 2z" /></>,
+  flag: <path d="M6 21V4M6 5h12l-2.5 4L18 13H6" />,
+  box: <path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M11 4h2M11 20h2M4 11v2M20 11v2" />,
+  back: <path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6" />,
+  shield: <path d="M12 3l7.5 3v5.5c0 4.5-3 8-7.5 9.5-4.5-1.5-7.5-5-7.5-9.5V6z" />,
+  refresh: <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />,
   log: <><path d="M12 7v5l3.5 2" /><circle cx="12" cy="12" r="8.5" /></>,
 };
 
@@ -83,6 +91,12 @@ export function Segmented({ value, options, onChange, disabled, title, label }) 
   );
 }
 
+/**
+ * «Take the country from the map»: a button inside the country chooser. The admin panel provides { active, start }:
+ * the next click on the map gives the country. Elsewhere (the search on the map) there is no such button.
+ */
+export const Pipette = createContext(null);
+
 export const countryName = (c, lang) => (c ? (lang === 'en' ? c.name_en : c.name_uk) || c.code : '');
 
 /** Country chooser with a search box: type a few letters of the name or the code; arrows and Enter work too. */
@@ -91,6 +105,9 @@ export function CountryPicker({ countries, value, onChange, lang, placeholder, a
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
   const listRef = useRef(null);
+  const id = useId();
+  const pipette = useContext(Pipette);
+  const waiting = pipette?.active === id;
   const en = lang === 'en';
   const current = countries.find((c) => c.code === value);
   const needle = q.trim().toLowerCase();
@@ -113,10 +130,10 @@ export function CountryPicker({ countries, value, onChange, lang, placeholder, a
 
   return (
     // a click inside a <label> would focus the input again and reopen the list right after choosing
-    <div className="picker" onClick={(e) => { if (e.target.tagName !== 'INPUT') e.preventDefault(); }}>
+    <div className={`picker${pipette ? ' with-pipette' : ''}`} onClick={(e) => { if (e.target.tagName !== 'INPUT') e.preventDefault(); }}>
       <input
-        value={open ? q : current ? `${countryName(current, lang)} (${current.code})` : ''}
-        placeholder={open && current ? countryName(current, lang) : placeholder ?? (en ? 'Find a country…' : 'Пошук країни…')}
+        value={open ? q : waiting ? '' : current ? `${countryName(current, lang)} (${current.code})` : ''}
+        placeholder={waiting ? 'Натисни на країну на карті…' : open && current ? countryName(current, lang) : placeholder ?? (en ? 'Find a country…' : 'Пошук країни…')}
         autoFocus={autoFocus} autoComplete="off" spellCheck={false}
         role="combobox" aria-expanded={open} aria-autocomplete="list"
         onFocus={() => setOpen(true)}
@@ -130,6 +147,14 @@ export function CountryPicker({ countries, value, onChange, lang, placeholder, a
           if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); e.target.blur(); }
         }}
       />
+      {pipette && (
+        <button type="button" className={`pipette${waiting ? ' on' : ''}`} aria-pressed={waiting} aria-label="Вибрати країну на карті" title="Вибрати країну на карті"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => pipette.start(waiting ? null : id, (code) => {
+            if (countries.some((c) => c.code === code)) onChange(code); else return false;
+            return true;
+          })}><Icon name="pipette" size={18} /></button>
+      )}
       {open && (
         // preventDefault on mousedown keeps the input focused, so the list does not close before the click
         <ul className="picker-list" ref={listRef} role="listbox" onMouseDown={(e) => e.preventDefault()}>

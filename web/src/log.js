@@ -1,6 +1,9 @@
 // The change log: what a row says, how rows are grouped, filtered and undone. No network, no React: easy to test.
 
-const role = (x) => (x === 'admin' ? 'адмін' : 'куратор');
+export const ROLES = { owner: 'власник', admin: 'адмін', curator: 'куратор' };
+const role = (x) => ROLES[x] ?? ROLES.curator;
+
+const changes = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'зміна' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'зміни' : 'змін'}`;
 
 /** One database row of change_log in words. */
 export function describeRow(r) {
@@ -41,8 +44,9 @@ export function toEntry(r) {
   }
   const codes = [r.before?.owner, r.before?.controller, a.owner, a.controller, a.country_code, r.before?.country_code,
     r.table_name === 'countries' ? r.row_key : null].filter(Boolean);
+  const sids = { sectors: [r.row_key], custom_sectors: [`c${r.row_key}`], drawing: [`c${r.row_key}`] }[r.table_name] ?? []; // to show it on the map
   return {
-    id: r.id, at: r.created_at, who: r.actor_name ?? r.actor ?? 'система', kind: r.table_name, text: describeRow(r),
+    id: r.id, sids, at: r.created_at, who: r.actor_name ?? r.actor ?? 'система', kind: r.table_name, text: describeRow(r),
     codes: [...new Set(codes)], undo, undone: !!a.undone,
   };
 }
@@ -57,9 +61,37 @@ export function groupLog(rows) {
     const g = groups[groups.length - 1];
     const last = g?.items[g.items.length - 1];
     const close = g && g.who === r.who && g.kind === r.kind && Math.abs(new Date(last.at) - new Date(r.at)) < 10_000;
-    if (close) g.items.push(r); else groups.push({ key: r.id, who: r.who, kind: r.kind, at: r.at, items: [r] });
+    // the same district again (a change and, seconds later, its undoing) is another action
+    const again = close && g.rows.has(r.sids?.[0]);
+    if (close && !again) { g.items.push(r); g.rows.add(r.sids?.[0] ?? r.id); } else groups.push({ key: r.id, who: r.who, kind: r.kind, at: r.at, items: [r], rows: new Set([r.sids?.[0] ?? r.id]) });
   }
   return groups;
+}
+
+/**
+ * Reads the log in pages until it has whole groups: a war of 3000 districts must not be cut in the middle, or
+ * «undo all» would undo a part of it. page(beforeId) -> up to `size` entries, newest first.
+ * Returns { rows, more }.
+ */
+export async function wholeGroups(page, before = null, size = 1000) {
+  let rows = [];
+  for (;;) {
+    const next = await page(before);
+    rows = rows.concat(next);
+    if (next.length < size) return { rows, more: false };
+    before = next[next.length - 1].id;
+    const groups = groupLog(rows);
+    if (groups.length > 1) return { rows: rows.slice(0, rows.length - groups[groups.length - 1].items.length), more: true };
+  }
+}
+
+/** «сьогодні», «вчора» or the date: headings of the log. */
+export function dayName(at, now = new Date()) {
+  const d = new Date(at);
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+  if (days === 0) return 'Сьогодні';
+  if (days === 1) return 'Вчора';
+  return d.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
 }
 
 /** «Mostyska, Stryi, Zolochiv і ще 6: UKR/UKR → GNR/GNR» for a group of district changes. */
@@ -69,7 +101,7 @@ export function groupTitle(g) {
   const sameChange = parts.every((p) => p.length === 2 && p[1] === parts[0][1]);
   const names = parts.map((p) => p[0]);
   const list = names.slice(0, 3).join(', ') + (names.length > 3 ? ` і ще ${names.length - 3}` : '');
-  return sameChange ? `${list}: ${parts[0][1]}` : `${g.items.length} змін: ${list}`;
+  return sameChange ? `${list}: ${parts[0][1]}` : `${changes(g.items.length)}: ${list}`;
 }
 
 /** who: exact name or ''; country: code or ''. */

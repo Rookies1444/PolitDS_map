@@ -13,6 +13,8 @@ import InfoPanel from './InfoPanel.jsx';
 import Support from './Support.jsx';
 import { AskHost, CountryPicker, Icon, countryName } from './ui.jsx';
 import { loadRegionGeo, cutWithPolygon, overlaps, toMP, fromMP, bbox, hit, ownerOutlines, cellAt, stampAlong, splitCells, fillCells, cellRects, cellsToMP, restorePlan } from './geoedit.js';
+import { indexDistricts, inBox, ofRegion, ofCountry, bySids, allPicked, boundsOf, landCount } from './select.js';
+import { PAGE } from './page.js';
 import Admin from './Admin.jsx';
 
 
@@ -26,8 +28,7 @@ const railsLoader = createTileLoader(RAILS_URL, { cacheName: 'politds-rails' });
 maplibregl.addProtocol('rails', railsLoader.protocol);
 
 // The admin panel opens at <site>/admin (or <site>/#admin).
-const ADMIN = /\/admin\/?$/.test(window.location.pathname) || window.location.hash === '#admin'
-  || new URLSearchParams(window.location.search).has('admin'); // back from the Discord sign-in
+const ADMIN = PAGE === 'admin';
 
 function loadMapType() {
   try { return localStorage.getItem('mapType') || 'political'; } catch { return 'political'; }
@@ -140,7 +141,11 @@ export default function App() {
     catch (e) { setShotError(e.message ?? String(e)); setTimeout(() => setShotError(''), 8000); }
     finally { setShotBusy(false); }
   };
-  const regionSectorsRef = useRef(null);
+  const indexRef = useRef(null);        // admin panel: every district, see select.js
+  const pickHistoryRef = useRef([]);    // earlier selections, for «back»
+  const adminClickRef = useRef(null);   // when set, a click on the map goes to the admin panel instead of selecting
+  const [pickMode, setPickMode] = useState('one'); // what a click selects: 'one' district, 'region', 'country', or 'box'
+  const pickModeRef = useRef('one');
   const frontsKeyRef = useRef('');
   const bordersKeyRef = useRef('');
   const outlinesRef = useRef(null); // full outlines of hand-drawn regions, before trimming
@@ -157,11 +162,11 @@ export default function App() {
     return subscribe(reload);
   }, [reload]);
 
-  // In the admin panel: which districts belong to which region (for Shift + click)
+  // In the admin panel: the list of all districts, for selecting many at once
   useEffect(() => {
     if (!ADMIN) return;
-    fetch(`${import.meta.env.BASE_URL}data/region_sectors.json`)
-      .then((r) => r.json()).then((d) => { regionSectorsRef.current = d; }).catch(console.error);
+    fetch(`${import.meta.env.BASE_URL}data/districts.json`)
+      .then((r) => r.json()).then((d) => { indexRef.current = indexDistricts(d); }).catch(console.error);
   }, []);
 
   // Map
@@ -179,7 +184,7 @@ export default function App() {
         attributionControl: { compact: true, customAttribution: 'PolitDS Map by nazyxxs' },
         dragRotate: false,
         pitchWithRotate: false,
-        boxZoom: !ADMIN, // Shift + click selects a whole region in the admin panel
+        boxZoom: !ADMIN, // there Shift + click selects a region and Shift + drag a box
       });
       map.touchZoomRotate.disableRotation();
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
@@ -388,12 +393,7 @@ export default function App() {
     trimRef.current = () => trimBorders(map, outlinesRef.current, overrideBySid);
     trimRef.current();
     // a country keeps its label only while it still holds territory
-    const count = { ...(state.counts ?? {}) };
-    for (const o of state.overrides) {
-      const orig = o.orig ?? o.owner;
-      if (o.owner !== orig) { count[orig] = (count[orig] ?? 0) - 1; count[o.owner] = (count[o.owner] ?? 0) + 1; }
-    }
-    for (const c of custom) count[c.owner] = (count[c.owner] ?? 0) + 1;
+    const count = landCount(state);
     const active = Object.fromEntries(Object.entries(state.countries)
       .filter(([code, c]) => c.is_active !== false && (state.counts ? (count[code] ?? 0) > 0 : true)));
     map.getSource('country-labels').setData(labelsGeoJSON(active, lang));
@@ -495,26 +495,109 @@ export default function App() {
     else map.setFeatureState({ source: 'politds', sourceLayer: 'sectors', id: sid }, { picked: on });
   }, []);
 
-  const clearPicked = useCallback(() => {
-    for (const sid of [...pickedRef.current.keys()]) setPicked(sid, null, false);
+  /** Before every change of the selection: «back» (or Ctrl+Z) returns to it. */
+  const rememberPicked = useCallback(() => {
+    pickHistoryRef.current.push(new Map(pickedRef.current));
+    if (pickHistoryRef.current.length > 30) pickHistoryRef.current.shift();
+  }, []);
+
+  /** Makes the selection exactly this: sid -> info. */
+  const replacePicked = useCallback((next) => {
+    for (const sid of [...pickedRef.current.keys()]) if (!next.has(sid)) setPicked(sid, null, false);
+    for (const [sid, d] of next) if (!pickedRef.current.has(sid)) setPicked(sid, d, true);
     setPickedVersion((v) => v + 1);
   }, [setPicked]);
 
-  const pickRegion = useCallback((rid, at) => {
-    const list = regionSectorsRef.current?.[rid];
-    if (list) {
-      for (const [sid, sname, iso] of list) {
-        if (!pickedRef.current.has(sid)) setPicked(sid, { sid, name: sname, rid, iso, at }, true);
-      }
-    } else {
-      const map = mapRef.current;
-      for (const f of map.querySourceFeatures('politds', { sourceLayer: 'sectors', filter: ['==', ['get', 'rid'], rid] })) {
-        const p = f.properties;
-        if (!pickedRef.current.has(p.sid)) setPicked(p.sid, { sid: p.sid, name: p.name, rid: p.rid, iso: p.iso }, true);
-      }
-    }
-    setPickedVersion((v) => v + 1);
-  }, [setPicked]);
+  const clearPicked = useCallback((keep = true) => {
+    if (keep) rememberPicked(); else pickHistoryRef.current = []; // after a change of the map there is nothing to go back to
+    replacePicked(new Map());
+  }, [rememberPicked, replacePicked]);
+
+  const undoPicked = useCallback(() => {
+    const prev = pickHistoryRef.current.pop();
+    if (prev) replacePicked(prev);
+  }, [replacePicked]);
+
+  /** Adds many districts at once; if all of them are selected already, takes them out. */
+  const pickMany = useCallback((list) => {
+    if (!list.length) return;
+    rememberPicked();
+    const next = new Map(pickedRef.current);
+    const out = allPicked(list, next);
+    for (const d of list) if (out) next.delete(d.sid); else if (!next.has(d.sid)) next.set(d.sid, d);
+    replacePicked(next);
+  }, [rememberPicked, replacePicked]);
+
+  const latest = useRef({ state: null, overrides: {} }); // for the map's event handlers
+  latest.current = { state, overrides: overrideBySid };
+  const pickRegion = useCallback((rid) => pickMany(indexRef.current ? ofRegion(indexRef.current, rid, latest.current.state) : []), [pickMany]);
+  const pickCountry = useCallback((code) => pickMany(indexRef.current
+    ? ofCountry(indexRef.current, code, latest.current.state, latest.current.overrides) : []), [pickMany]);
+  /** From the change log: selects these districts and moves the map to them. false: none is left. */
+  const showDistricts = useCallback((sids) => {
+    const list = indexRef.current ? bySids(indexRef.current, sids, latest.current.state) : [];
+    const bounds = boundsOf(list.map((d) => d.at).filter(Boolean));
+    if (!bounds) return false;
+    rememberPicked();
+    replacePicked(new Map(list.map((d) => [d.sid, d])));
+    mapRef.current.fitBounds(bounds, { padding: freeArea(mapRef.current), maxZoom: 7 });
+    return true;
+  }, [rememberPicked, replacePicked]);
+
+  // ---- Selecting by a box: the «Рамка» mode, or Shift + drag in any mode
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ADMIN || !map || !mapReady) return undefined;
+    const el = map.getCanvasContainer();
+    const frame = document.createElement('div');
+    frame.className = 'pick-box';
+    let from = null, pointer = null;
+    const stop = () => {
+      from = null; pointer = null; frame.remove();
+      if (pickModeRef.current !== 'box' && !drawActiveRef.current) map.dragPan.enable();
+    };
+    const down = (e) => {
+      if (from) { if (e.pointerId !== pointer) stop(); return; } // a second finger: zooming, not a box
+      const shift = e.pointerType === 'mouse' && e.shiftKey;
+      if (e.button !== 0 || drawActiveRef.current || adminClickRef.current || !(shift || pickModeRef.current === 'box')) return;
+      if (!e.isPrimary) return;
+      const r = map.getCanvas().getBoundingClientRect(); // the container itself has no height
+      from = [e.clientX - r.left, e.clientY - r.top]; pointer = e.pointerId;
+      map.dragPan.disable();
+    };
+    const corners = (e) => {
+      const r = map.getCanvas().getBoundingClientRect(); // the container itself has no height
+      const x = Math.min(Math.max(e.clientX - r.left, 0), r.width), y = Math.min(Math.max(e.clientY - r.top, 0), r.height);
+      return [Math.min(from[0], x), Math.min(from[1], y), Math.max(from[0], x), Math.max(from[1], y)];
+    };
+    const small = ([x0, y0, x1, y1]) => Math.hypot(x1 - x0, y1 - y0) < 6; // that was a click
+    const move = (e) => {
+      if (!from || e.pointerId !== pointer) return;
+      const [x0, y0, x1, y1] = corners(e);
+      if (small([x0, y0, x1, y1])) return;
+      if (!frame.isConnected) el.appendChild(frame);
+      Object.assign(frame.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+    };
+    const up = (e) => {
+      if (!from || e.pointerId !== pointer) return;
+      const box = corners(e);
+      stop();
+      if (small(box) || !indexRef.current) return;
+      const a = map.unproject([box[0], box[3]]), b = map.unproject([box[2], box[1]]);
+      pickMany(inBox(indexRef.current, [a.lng, a.lat, b.lng, b.lat], latest.current.state));
+    };
+    el.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', stop);
+    return () => {
+      stop();
+      el.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', stop);
+    };
+  }, [mapReady, pickMany]);
 
   // ---- Drawing a polygon
   useEffect(() => {
@@ -547,9 +630,9 @@ export default function App() {
     if (drawActive) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
     // the brush and the hand-drawn line use the drag, so the map does not move with one finger / the mouse
     const dragDraw = drawActive && (drawMode === 'freeline' || (drawMode === 'brush' && !brushOpts.pan && !brushOpts.fill));
-    if (dragDraw) map.dragPan.disable(); else map.dragPan.enable();
-    map.getCanvas().style.cursor = drawActive ? 'crosshair' : '';
-  }, [drawActive, drawMode, brushOpts.pan, brushOpts.fill]);
+    if (dragDraw || (!drawActive && pickMode === 'box')) map.dragPan.disable(); else map.dragPan.enable();
+    map.getCanvas().style.cursor = drawActive || pickMode === 'box' ? 'crosshair' : '';
+  }, [drawActive, drawMode, brushOpts.pan, brushOpts.fill, pickMode]);
 
   useEffect(() => {
     brushRef.current.px = brushOpts.px; brushRef.current.erase = brushOpts.erase; brushRef.current.pan = !!brushOpts.pan; brushRef.current.fill = !!brushOpts.fill;
@@ -727,10 +810,13 @@ export default function App() {
       if (ADMIN) {
         if (!f) return;
         const p = f.properties;
-        if (e.originalEvent.shiftKey && p.rid && !over) { pickRegion(p.rid, [e.lngLat.lng, e.lngLat.lat]); return; }
-        setPicked(p.sid, { sid: p.sid, name: p.name, rid: p.rid, iso: p.iso, overlay: !!over, at: [e.lngLat.lng, e.lngLat.lat] },
-          !pickedRef.current.has(p.sid));
-        setPickedVersion((v) => v + 1);
+        const now = latest.current;
+        const owner = (p.kind === 'custom' ? p.owner : now.overrides[p.sid]?.owner) ?? p.iso;
+        if (adminClickRef.current) { adminClickRef.current({ owner, sid: p.sid, name: p.name }); return; }
+        const mode = e.originalEvent.shiftKey ? 'region' : pickModeRef.current;
+        if (mode === 'region' && p.rid && indexRef.current) { pickRegion(p.rid); return; }
+        if (mode === 'country' && indexRef.current) { pickCountry(owner); return; }
+        pickMany([{ sid: String(p.sid), name: p.name, rid: p.rid, iso: p.iso, overlay: !!over, at: [e.lngLat.lng, e.lngLat.lat] }]);
         return;
       }
       if (over) {
@@ -745,6 +831,7 @@ export default function App() {
     };
     const onMove = (e) => {
       if (drawActiveRef.current) return;
+      if (pickModeRef.current === 'box' && !adminClickRef.current) { map.getCanvas().style.cursor = 'crosshair'; return; }
       map.getCanvas().style.cursor = map.queryRenderedFeatures(e.point, { layers: ['sectors-fill'] }).length ? 'pointer' : '';
     };
     const onDbl = (e) => {
@@ -756,9 +843,14 @@ export default function App() {
       setDrawActive(false);
     };
     const onKey = (e) => {
-      if (!drawActiveRef.current) return;
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName);
+      if (!drawActiveRef.current) {
+        if (!ADMIN || typing || adminClickRef.current) return; // another tab of the panel uses the clicks
+        if (e.key === 'Escape' && pickedRef.current.size) clearPicked();
+        else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undoPicked(); }
+        return;
+      }
       if (e.key === 'Escape') { setDrawCoords([]); setDrawActive(false); }
-      const typing = /^(INPUT|TEXTAREA)$/.test(e.target?.tagName);
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !typing) {
         e.preventDefault();
         if (drawModeRef.current === 'brush') undoStroke();
@@ -867,10 +959,11 @@ export default function App() {
       map.getCanvas().removeEventListener('contextmenu', noMenu);
       window.removeEventListener('keydown', onKey);
     };
-  }, [mapReady, select, setPicked, pickRegion, showBrush, undoStroke]);
+  }, [mapReady, select, pickMany, pickRegion, pickCountry, clearPicked, undoPicked, showBrush, undoStroke]);
 
+  const customById = useMemo(() => new Map((state?.custom ?? []).map((c) => [String(c.id), c])), [state]);
   const pickedInfo = useMemo(() => [...pickedRef.current.values()].map((p) => {
-    const piece = state?.custom?.find((c) => String(c.id) === String(p.sid));
+    const piece = customById.get(String(p.sid));
     if (piece) return { ...p, owner: piece.owner, controller: piece.controller };
     const o = overrideBySid[p.sid];
     const owner = o?.owner ?? p.iso;
@@ -928,13 +1021,6 @@ export default function App() {
     window.addEventListener('pointerdown', onDown);
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('pointerdown', onDown); };
   }, [menu, close]);
-
-  // «#admin» typed in the address bar of an open map (or removed from it): the page has to start again
-  useEffect(() => {
-    const onHash = () => { if ((window.location.hash === '#admin') !== ADMIN) window.location.reload(); };
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
 
   let info = null;
   if (selection && state) {
@@ -1023,8 +1109,12 @@ export default function App() {
       {!ADMIN && info && <InfoPanel info={info} countries={state.countries} alliances={state.alliances} lang={lang} t={t}
         onClose={close} onCountry={showCountry} />}
       {ADMIN && state && mapReady && (
-        <Admin state={state} picked={pickedRef.current} pickedInfo={pickedInfo} lang={lang}
-          onClearPicked={clearPicked} onPickRegion={pickRegion} onChanged={reload} draw={draw} />
+        <Admin state={state} pickedInfo={pickedInfo} lang={lang}
+          onChanged={reload} draw={draw} clickRef={adminClickRef} selection={{
+            mode: pickMode, setMode: (m) => { pickModeRef.current = m; setPickMode(m); },
+            clear: clearPicked, undo: undoPicked, canUndo: pickHistoryRef.current.length > 0, drop: pickMany,
+            region: pickRegion, country: pickCountry, show: showDistricts, goTo: showCountry,
+          }} />
       )}
       <div className="credit">
         <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>

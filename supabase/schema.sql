@@ -95,7 +95,7 @@ create table if not exists players (                 -- filled by the Discord bo
 
 create table if not exists staff (                    -- who may edit
   discord_id  text primary key,
-  role        text not null check (role in ('curator', 'admin')),
+  role        text not null check (role in ('curator', 'admin', 'owner')),
   note        text
 );
 
@@ -126,10 +126,10 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 create or replace function is_admin() returns boolean
-language sql stable as $$ select coalesce(staff_role() = 'admin', false) $$;  -- false, not null, for people without a role
+language sql stable as $$ select coalesce(staff_role() in ('admin', 'owner'), false) $$;  -- false, not null, for people without a role
 
 create or replace function is_staff() returns boolean
-language sql stable as $$ select coalesce(staff_role() in ('admin', 'curator'), false) $$;
+language sql stable as $$ select coalesce(staff_role() in ('owner', 'admin', 'curator'), false) $$;
 
 -- ---------- Change log ----------
 

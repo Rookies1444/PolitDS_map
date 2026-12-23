@@ -2,7 +2,8 @@
 // With Supabase: writes go to the database (Row Level Security decides who may write) and the
 // database keeps the change log. Without Supabase: demo mode, edits are kept in this browser only.
 import { supabase, finishSignIn, pauseRealtime } from './state.js';
-import { toEntry } from './log.js';
+import { toEntry, wholeGroups, ROLES } from './log.js';
+import { PAGE, rememberReturn } from './page.js';
 
 const KEY = 'politds-local-edits-v1';
 
@@ -58,9 +59,12 @@ async function call(fn, args) {
 }
 
 /** Row Level Security skips rows a person may not change without any error: check that something really changed. */
-function mustChange(rows, want = 1) {
-  if ((rows?.length ?? 0) < want) throw new Error('База не прийняла зміну: немає прав або запису вже немає. Онови сторінку.');
+function mustChange({ data, error }) {
+  if (error) throw error;
+  if (!data?.length) throw new Error('База не прийняла зміну: немає прав або запису вже немає. Онови сторінку.');
 }
+
+export const isAdminRole = (role) => role === 'admin' || role === 'owner';
 
 /** Who is signed in and with which role. */
 export async function whoAmI() {
@@ -92,6 +96,7 @@ export function onAuthChange(cb) {
 }
 
 export async function signIn() {
+  rememberReturn(PAGE); // «?admin» below stands for both pages, so that Supabase needs one allowed address only
   const { error } = await supabase.auth.signInWithOAuth({ provider: 'discord', // Discord drops the «#admin» part of the address, so say «come back to the admin panel» in the query instead
     options: { redirectTo: window.location.origin + window.location.pathname + '?admin' } });
   if (error) throw error;
@@ -127,26 +132,13 @@ export async function updateSectors(changes, who = 'demo', opts = {}) {
     write(d);
     return;
   }
-  // hand-drawn regions live in their own table
-  for (const c of changes.filter((x) => String(x.sid).startsWith('c'))) {
-    const { data, error } = await supabase.from('custom_sectors')
-      .update({ owner: c.owner, controller: c.controller }).eq('id', Number(String(c.sid).slice(1))).select('id');
-    if (error) throw error;
-    mustChange(data);
-  }
-  changes = changes.filter((x) => !String(x.sid).startsWith('c'));
-  // group rows that get the same values, so each group is one request
+  // one step in the database: all districts or none, however many there are
   const groups = {};
-  for (const c of changes) (groups[`${c.owner}|${c.controller}`] ??= []).push(c.sid);
-  for (const [k, sids] of Object.entries(groups)) {
+  for (const c of changes) (groups[`${c.owner}|${c.controller}`] ??= []).push(String(c.sid));
+  await call('move_districts', { moves: Object.entries(groups).map(([k, sids]) => {
     const [owner, controller] = k.split('|');
-    for (let i = 0; i < sids.length; i += 100) {
-      const part = sids.slice(i, i + 100); // the ids go into the address of the request, which must not get too long
-      const { data, error } = await supabase.from('sectors').update({ owner, controller }).in('sid', part).select('sid');
-      if (error) throw error;
-      mustChange(data, part.length);
-    }
-  }
+    return { owner, controller, sids };
+  }) });
 }
 
 /** Saves an alliance (create or edit): { id, name_uk, name_en, color, members: [codes] }. */
@@ -173,8 +165,7 @@ export async function deleteAlliance(id, allAlliances, who = 'demo') {
     write(d);
     return;
   }
-  const { error } = await supabase.from('alliances').delete().eq('id', id);
-  if (error) throw error;
+  mustChange(await supabase.from('alliances').delete().eq('id', id).select('id'));
 }
 
 /** Creates a country (for example a breakaway republic) and, if given, hands it the picked districts. */
@@ -209,9 +200,10 @@ export async function updateCountry(code, patch, who = 'demo') {
   if (insertError) throw insertError;
 }
 
-export async function loadLog() {
-  if (!supabase) return read().log;
-  return (await call('staff_log', { max_rows: 1000 })).map(toEntry);
+/** The change log, newest first: { rows, more }. before: the id of the last line that is already shown. */
+export async function loadLog(before = null) {
+  if (!supabase) return { rows: read().log, more: false };
+  return wholeGroups(async (id) => (await call('staff_log', { max_rows: 1000, before_id: id })).map(toEntry), before);
 }
 
 export async function undo(entry, who) {
@@ -368,10 +360,9 @@ export async function saveFront(front, who = 'demo') {
     return;
   }
   const row = { war_name: front.war_name, color: front.color, geometry: front.geometry };
-  const { error } = front.id
-    ? await supabase.from('front_lines').update(row).eq('id', front.id)
-    : await supabase.from('front_lines').insert(row);
-  if (error) throw error;
+  mustChange(front.id
+    ? await supabase.from('front_lines').update(row).eq('id', front.id).select('id')
+    : await supabase.from('front_lines').insert(row).select('id'));
 }
 
 export async function deleteFront(id, who = 'demo', opts = {}) {
@@ -385,8 +376,7 @@ export async function deleteFront(id, who = 'demo', opts = {}) {
     write(d);
     return;
   }
-  const { error } = await supabase.from('front_lines').delete().eq('id', id);
-  if (error) throw error;
+  mustChange(await supabase.from('front_lines').delete().eq('id', id).select('id'));
 }
 
 // ---------- People: curators and admins ----------
@@ -398,7 +388,7 @@ export async function loadStaff() {
   return data;
 }
 
-/** person: { discord_id, role: 'curator' | 'admin', note } */
+/** person: { discord_id, role: 'curator' | 'admin' | 'owner', note } */
 export async function saveStaff(person, who = 'demo') {
   const discord_id = String(person.discord_id).trim();
   if (!/^\d{15,21}$/.test(discord_id)) throw new Error('Discord ID - це число з 17-19 цифр (ПКМ по людині → «Копіювати ID»).');
@@ -406,7 +396,7 @@ export async function saveStaff(person, who = 'demo') {
   if (!supabase) {
     const d = read();
     d.staff = [...d.staff.filter((x) => x.discord_id !== discord_id), row];
-    logLocal(d, { who, kind: 'staff', text: `${row.note || discord_id}: роль ${row.role === 'admin' ? 'адмін' : 'куратор'}` });
+    logLocal(d, { who, kind: 'staff', text: `${row.note || discord_id}: роль ${ROLES[row.role]}` });
     write(d);
     return;
   }
@@ -423,8 +413,27 @@ export async function removeStaff(discordId, who = 'demo') {
     write(d);
     return;
   }
-  const { error } = await supabase.from('staff').delete().eq('discord_id', discordId);
-  if (error) throw error;
+  mustChange(await supabase.from('staff').delete().eq('discord_id', discordId).select('discord_id'));
+}
+
+/** Everything the owner's page shows, see owner_overview() in supabase/security.sql. */
+export async function ownerOverview() {
+  if (supabase) {
+    const o = await call('owner_overview');
+    return { ...o, events: o.events.map(toEntry) };
+  }
+  const { staff, log } = read();
+  const day = (t) => new Date(t).toLocaleDateString('sv-SE'); // YYYY-MM-DD
+  return {
+    demo: true, has_owner: true, former: [], events: log.filter((e) => e.kind === 'staff').slice(0, 15),
+    staff: staff.map((p) => ({ ...p, week: 0, month: 0 })),
+    days: Array.from({ length: 30 }, (_, i) => {
+      const d = day(Date.now() - (29 - i) * 864e5);
+      const n = log.filter((e) => day(e.at) === d).length;
+      return { day: d, actions: n, people: n ? 1 : 0 };
+    }),
+    map: null, wipe: null, snapshots: null, db_bytes: null,
+  };
 }
 
 // ---------- Discord bot (players from nicknames) ----------

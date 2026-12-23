@@ -3,6 +3,7 @@
 // plus any edits made in this browser in demo mode (see api.js).
 import { createClient } from '@supabase/supabase-js';
 import { localEdits, setBase } from './api.js';
+import { PAGE } from './page.js';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -35,9 +36,8 @@ export function finishSignIn() {
       problem = e.message ?? String(e);
     }
     if (q.get('code') || err || h.get('access_token') || q.has('admin')) {
-      // drop the one-time code / tokens from the address bar, stay in the admin panel
-      const admin = window.location.hash === '#admin' || q.has('admin');
-      const clean = window.location.pathname + (admin ? '#admin' : '');
+      // drop the one-time code / tokens from the address bar, stay on this page
+      const clean = window.location.pathname + (PAGE === 'map' ? '' : `#${PAGE}`);
       window.history.replaceState(null, '', clean);
     }
     if (problem) console.warn('Discord sign-in failed:', problem);

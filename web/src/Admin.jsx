@@ -1,109 +1,86 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  whoAmI, onAuthChange, signIn, signOut, updateSectors, updateCountry, setOverlord, saveAlliance, deleteAlliance, createCountry, loadLog, uploadFlag, seedStatus, seedDatabase,
-  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, wipeMap, wipePasswordSet, setWipePassword, loadSnapshots, restoreSnapshot, restoreDistricts, undo, exportLocal, clearLocal, applyDraw,
+  isAdminRole, signOut, updateSectors, updateCountry, setOverlord, saveAlliance, deleteAlliance, createCountry, loadLog, uploadFlag, seedStatus, seedDatabase,
+  saveFront, deleteFront, loadStaff, saveStaff, removeStaff, loadBotStatus, loadPlayers, runBotSync, wipeMap, wipePasswordSet, loadSnapshots, restoreSnapshot, restoreDistricts, undo, exportLocal, clearLocal, applyDraw,
 } from './api.js';
-import { createPortal } from 'react-dom';
+import { AddPerson, addPerson, Avatar, districts, gate, Hint, useAct, useMe, useToast, when, WipePassword } from './common.jsx';
 import Flag from './Flag.jsx';
-import { groupLog, groupTitle, filterLog, sectorsToUndo, changedSince } from './log.js';
-import { ask, CountryPicker, countryName, Icon, Segmented } from './ui.jsx';
+import { ROLES, dayName, groupLog, groupTitle, filterLog, sectorsToUndo, changedSince } from './log.js';
+import { landCount, planMove } from './select.js';
+import Territory from './Territory.jsx';
+import { ask, CountryPicker, countryName, Icon, Pipette, Segmented } from './ui.jsx';
 
 const name = countryName;
-
-/** Longer help that opens on demand, so the panel is not a wall of text. */
-function Hint({ title = 'Як це працює', children }) {
-  return <details className="hint"><summary>{title}<Icon name="chevron" size={14} /></summary><div>{children}</div></details>;
-}
 
 const TABS = [
   ['territory', 'Території'], ['draw', 'Межі'], ['front', 'Фронт'],
   ['country', 'Країни', true], ['alliance', 'Альянси', true], ['people', 'Люди', true], ['log', 'Журнал'],
 ];
-const ROLES = { admin: 'адмін', curator: 'куратор' };
+const LAST_TAB = 'politds-tab';
+const BIG = 300; // moving more districts than this asks first
 
-export default function Admin({ state, picked, pickedInfo, onClearPicked, onPickRegion, onChanged, lang, draw }) {
-  const [me, setMe] = useState(null);
-  const [tab, setTabRaw] = useState('territory');
-  const [target, setTarget] = useState('');
+export default function Admin({ state, pickedInfo, selection, clickRef, onChanged, lang, draw }) {
+  const session = useMe();
+  const { me } = session;
+  const [tab, setTabRaw] = useState(() => { try { return sessionStorage.getItem(LAST_TAB) ?? 'territory'; } catch { return 'territory'; } });
   const [busy, setBusy] = useState(false);
-  const [authError, setAuthError] = useState('');
-  const [folded, setFolded] = useState(false); // phone: only the panel's header, the map is free
-  const [toast, setToast] = useState(null); // { text, kind: 'ok' | 'error', id }
-  const notify = (text, kind = 'ok') => setToast({ text, kind, id: Date.now() });
-  useEffect(() => {
-    if (!toast) return undefined;
-    const t = setTimeout(() => setToast(null), toast.kind === 'error' ? 10000 : 4500);
-    return () => clearTimeout(t);
-  }, [toast]);
-
-  useEffect(() => {
-    const refresh = () => whoAmI().then((m) => { setMe(m); setAuthError(''); }).catch((e) => setAuthError(e.message ?? String(e)));
-    refresh();
-    return onAuthChange(refresh);
-  }, []);
+  const [folded, setFolded] = useState(false); // only the panel's header, the map is free
+  const [notify, toast] = useToast();
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const countries = useMemo(
     () => Object.values(state.countries).sort((a, b) => name(a, lang).localeCompare(name(b, lang))),
     [state, lang],
   );
 
-  const vassals = useMemo(() => Object.values(state.countries).filter((c) => c.overlord), [state]);
+  // A click on the map: normally it selects districts. The «pipette» of a country chooser takes the next click,
+  // and the tabs «Країни» and «Альянси» take all of them (mapClick); in the other tabs a click does nothing.
+  const mapClick = useRef(null);
+  const [pipette, setPipette] = useState(null); // { id, pick }
+  const pipetteContext = useMemo(() => ({ active: pipette?.id ?? null, start: (id, pick) => setPipette(id ? { id, pick } : null) }), [pipette]);
+  const role = me?.demo ? 'admin' : me?.role;
+  useEffect(() => {
+    if (!role) return undefined;
+    clickRef.current = pipette
+      ? ({ owner }) => { if (pipette.pick(owner)) setPipette(null); else notify(`${name(stateRef.current.countries[owner], lang) || owner}: цю країну тут вибрати не можна`, 'error'); }
+      : tab === 'territory' ? null : (info) => mapClick.current?.(info);
+    return () => { clickRef.current = null; };
+  }, [clickRef, pipette, tab, role, notify, lang]);
+  useEffect(() => {
+    if (!pipette) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); setPipette(null); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [pipette]);
 
-  if (!me) {
-    return (
-      <aside className="admin login">
-        <h2>Адмінка</h2>
-        {authError ? (
-          <>
-            <p className="error">Не вдалося перевірити вхід: {authError}</p>
-            <button onClick={() => window.location.reload()}>Спробувати ще раз</button>
-          </>
-        ) : <p className="muted">Перевіряю вхід…</p>}
-      </aside>
-    );
-  }
-  if (!me.demo && !me.signedIn) {
-    return (
-      <aside className="admin login">
-        <h2>Адмінка</h2>
-        <p className="muted">Увійди через Discord, щоб редагувати карту.</p>
-        {authError && <p className="error">Вхід не вдався: {authError}</p>}
-        {me.problem && <p className="error">Вхід не вдався: {me.problem}</p>}
-        <button className="primary" onClick={() => signIn().catch((e) => setAuthError(e.message ?? String(e)))}>Увійти через Discord</button>
-        <a className="back" href={import.meta.env.BASE_URL}>До карти</a>
-      </aside>
-    );
-  }
-  if (!me.demo && !me.role) {
-    return (
-      <aside className="admin login">
-        <h2>Адмінка</h2>
-        <p>Ти увійшов як {me.name}, але не маєш ролі куратора чи адміна.</p>
-        <p className="muted">Discord ID: {me.discordId}. Передай його адміну.</p>
-        <button onClick={signOut}>Вийти</button>
-        <a className="back" href={import.meta.env.BASE_URL}>До карти</a>
-      </aside>
-    );
-  }
-  const isAdmin = me.role === 'admin';
+  const isAdmin = isAdminRole(role);
+  const shownTab = TABS.some(([id, , adminOnly]) => id === tab && (isAdmin || !adminOnly)) ? tab : 'territory';
+  useEffect(() => { if (role && shownTab !== tab) setTabRaw(shownTab); }, [role, shownTab, tab]);
+
+  const closed = gate(session, 'Адмінка', (m) => m.role, 'не маєш ролі куратора чи адміна');
+  if (closed) return closed;
   const setTab = async (next) => {
     setFolded(false);
     if (next === tab) return;
     if (draw.points > 0 && !(await ask({
       title: 'Покинути малюнок?', text: 'Він ще не збережений і зникне.', ok: 'Покинути', danger: true }))) return;
     if (draw.active || draw.points) draw.reset();
+    setPipette(null);
+    if (next !== 'territory') selection.setMode('one'); // a box in another tab would only block moving the map
     setTabRaw(next);
+    try { sessionStorage.setItem(LAST_TAB, next); } catch { /* private mode */ }
   };
   const who = me.name ?? 'demo';
 
-  /** Runs a change, reloads the map and tells the admin how it went. Returns true on success. */
-  const run = async (fn, okText) => {
+  /** Runs a change, reloads the map and tells the admin how it went (action: a button in the message). True on success. */
+  const run = async (fn, okText, action) => {
     setBusy(true);
     try {
       const result = await fn();
       await onChanged();
       const text = typeof okText === 'function' ? okText(result) : okText;
-      if (text) notify(text);
+      if (text) notify(text, 'ok', action);
       return true;
     } catch (e) {
       notify(`Не вдалося: ${e.message ?? e}`, 'error');
@@ -114,64 +91,58 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
   };
 
   const cname = (code) => name(state.countries[code], lang) || code;
-  const pickedOwners = [...new Set(pickedInfo.map((p) => p.owner))].filter(Boolean);
-  const newVassals = pickedOwners.filter((c) => c !== target);
-  const freeVassal = (code) => run(() => setOverlord([code], null, who), `${cname(code)} більше не васал`);
-  const apply = (mode) => {
-    const n = pickedInfo.length;
-    let owners = pickedOwners;
-    // say so when there is nothing to change, instead of reporting success
-    if (mode === 'vassal') {
-      owners = owners.filter((c) => c !== target);
-      if (!owners.length) {
-        notify(`Виділені райони вже належать країні ${cname(target)}. Виділи район майбутнього васала, а в полі «Країна» вибери сюзерена.`, 'error');
-        return;
-      }
-      const loop = owners.find((c) => isUnder(state.countries, target, c));
-      if (loop) {
-        notify(`${cname(target)} сама є васалом країни ${cname(loop)}. Спершу зніми той васалітет.`, 'error');
-        return;
-      }
-    }
-    if (mode === 'free') {
-      const none = owners;
-      owners = owners.filter((c) => state.countries[c]?.overlord);
-      if (!owners.length) { notify(`${none.map(cname).join(', ')}: ця країна не є васалом.`, 'error'); return; }
-    }
-    const texts = {
-      transfer: `${districts(n)} передано країні ${cname(target)}`,
-      occupy: `${cname(target)} тепер контролює ${districts(n)}`,
-      liberate: `${districts(n)} звільнено`,
-      vassal: `${owners.map(cname).join(', ')} - тепер ${owners.length > 1 ? 'васали' : 'васал'} країни ${cname(target)}`,
-      free: `${owners.map(cname).join(', ')} більше не ${owners.length > 1 ? 'васали' : 'васал'}`,
-    };
-    return run(() => applyNow(mode, owners), texts[mode]);
+  const freeVassals = (codes) => {
+    const vassals = codes.filter((c) => state.countries[c]?.overlord);
+    if (!vassals.length) { notify(`${codes.map(cname).join(', ')}: ${codes.length > 1 ? 'ці країни не є васалами' : 'ця країна не є васалом'}.`, 'error'); return undefined; }
+    return run(async () => { await setOverlord(vassals, null, who); selection.clear(false); },
+      `${vassals.map(cname).join(', ')} більше не ${vassals.length > 1 ? 'васали' : 'васал'}`);
   };
-  const applyNow = async (mode, owners) => {
-    if (mode === 'vassal' || mode === 'free') {
-      // the owners of the picked districts become vassals of the chosen country (or independent again)
-      await setOverlord(owners, mode === 'vassal' ? target : null, who);
-      onClearPicked();
-      return;
+  /** The owners of the picked districts become vassals of `lord`. */
+  const makeVassals = (owners, lord) => {
+    const codes = owners.filter((c) => c !== lord);
+    if (!codes.length) {
+      notify(`Виділені райони вже належать країні ${cname(lord)}. Виділи район майбутнього васала, а в полі «Кому» вибери сюзерена.`, 'error');
+      return undefined;
     }
-    const changes = pickedInfo.map((p) => {
-      const prev = { owner: p.owner, controller: p.controller };
-      const orig = p.overlay ? undefined : p.iso;
-      if (mode === 'transfer') return { sid: p.sid, owner: target, controller: target, prev, orig };
-      if (mode === 'occupy') return { sid: p.sid, owner: p.owner, controller: target, prev, orig };
-      return { sid: p.sid, owner: p.owner, controller: p.owner, prev, orig }; // liberate
+    const loop = codes.find((c) => isUnder(state.countries, lord, c));
+    if (loop) {
+      notify(`${cname(lord)} сама є васалом країни ${cname(loop)}. Спершу зніми той васалітет.`, 'error');
+      return undefined;
+    }
+    return run(async () => { await setOverlord(codes, lord, who); selection.clear(false); },
+      `${codes.map(cname).join(', ')} - тепер ${codes.length > 1 ? 'васали' : 'васал'} країни ${cname(lord)}`);
+  };
+  const holderNow = (sid) => {
+    const now = stateRef.current;
+    const o = String(sid).startsWith('c') ? now.custom?.find((c) => String(c.id) === String(sid)) : now.overrides.find((x) => x.sid === sid);
+    return o ? { owner: o.owner, controller: o.controller } : null;
+  };
+  /** Hands over, occupies or frees the picked districts. The message has a button that takes it back. */
+  const move = async (mode, target) => {
+    const changes = planMove(mode, pickedInfo, target);
+    if (!changes.length) return;
+    const n = changes.length;
+    const what = { transfer: `передано країні ${cname(target)}`, occupy: `тепер під контролем країни ${cname(target)}`, liberate: 'звільнено' }[mode];
+    if (n > BIG && !(await ask({ title: `Змінити ${districts(n)}?`, ok: 'Так, змінити',
+      text: { transfer: `Вони перейдуть до країни ${cname(target)}.`, occupy: `Їх контролюватиме ${cname(target)}.`, liberate: 'Контроль повернеться власникам.' }[mode] }))) return;
+    const back = changes.map((c) => ({ sid: c.sid, ...c.prev, prev: { owner: c.owner, controller: c.controller }, was: { owner: c.owner, controller: c.controller }, orig: c.orig }));
+    await run(async () => { await updateSectors(changes, who); selection.clear(false); }, `${districts(n)} ${what}`, {
+      label: 'Скасувати',
+      run: () => {
+        if (changedSince(back, holderNow).length) { notify('Ці райони вже встигли змінити ще раз. Скасуй потрібне в «Журналі».', 'error'); return; }
+        run(() => updateSectors(back, who), 'Скасовано, райони повернуто');
+      },
     });
-    await updateSectors(changes, who);
-    onClearPicked();
   };
 
-  const summary = tab === 'territory' && picked.size > 0 ? `виділено: ${picked.size}` : TABS.find(([id]) => id === tab)[1];
+  const summary = tab === 'territory' && pickedInfo.length > 0 ? `виділено: ${pickedInfo.length}` : TABS.find(([id]) => id === tab)[1];
   return (
+    <Pipette.Provider value={pipetteContext}>
     <aside className={`admin${folded ? ' folded' : ''}${draw.active ? ' drawing' : ''}`}>
       <div className="admin-head">
-        <h2>Адмінка</h2>
-        <span className="muted summary">{summary}</span>
-        <span className="role">{me.demo ? 'демо' : ROLES[me.role] ?? me.role}</span>
+        <Avatar src={me.avatar} name={who} />
+        <div className="who"><h2>{me.demo ? 'Адмінка' : who}</h2>
+          <span className="muted summary">{summary}</span><span className="muted role">{me.demo ? 'демо-режим' : ROLES[me.role] ?? me.role}</span></div>
         <button className="fold" onClick={() => setFolded((f) => !f)} aria-expanded={!folded}
           aria-label={folded ? 'Розгорнути панель' : 'Згорнути панель'}><Icon name="chevron" size={20} /></button>
       </div>
@@ -191,76 +162,18 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
       {isAdmin && !me.demo && <SeedCard onChanged={onChanged} notify={notify} />}
 
       {tab === 'territory' && (
-        <div className="admin-body">
-          <p className="muted">
-            Натисни на райони на карті, щоб виділити їх (ще раз - зняти).
-            <span className="mouse-only"> Shift + клік виділяє всю область.</span>
-          </p>
-          <div className="picked">
-            <div className="picked-head">
-              <span>Виділено: <strong>{districts(picked.size)}</strong></span>
-              {picked.size > 0 && <button className="link" onClick={onClearPicked}>очистити</button>}
-            </div>
-            {pickedInfo.length > 0 && (
-              <ul className="picked-list">
-                {pickedInfo.slice(0, 6).map((p) => (
-                  <li key={p.sid}><span>{p.name}</span>
-                    <span className="muted">{p.owner}{p.controller !== p.owner ? ` / ${p.controller}` : ''}</span></li>
-                ))}
-                {pickedInfo.length > 6 && <li className="muted">і ще {pickedInfo.length - 6}</li>}
-              </ul>
-            )}
-            {pickedInfo.at(-1)?.rid && (
-              <button className="link" onClick={() => onPickRegion(pickedInfo.at(-1).rid)}>
-                + вся область{state.regions?.[pickedInfo.at(-1).rid] ? ` ${state.regions[pickedInfo.at(-1).rid]}` : ''}</button>
-            )}
-          </div>
-          <label>
-            Країна
-            <CountryPicker countries={countries} value={target} onChange={setTarget} lang={lang} />
-          </label>
-          <div className="actions even">
-            <button className="primary" disabled={busy || !target || !picked.size} onClick={() => apply('transfer')}
-              title="Район стає частиною країни">Передати</button>
-            <button disabled={busy || !target || !picked.size} onClick={() => apply('occupy')}
-              title="Власник той самий, але район контролює інша країна">Окупувати</button>
-            <button disabled={busy || !picked.size} onClick={() => apply('liberate')}
-              title="Контроль повертається власнику">Звільнити</button>
-          </div>
-          {picked.size > 0 && !target && <p className="muted small">Щоб передати чи окупувати, вибери країну.</p>}
-          {isAdmin && (
-            <div className="actions even">
-              <button disabled={busy || !target || !picked.size} onClick={() => apply('vassal')}
-                title="Країни-власники виділених районів стають васалами вибраної країни (колір - відтінок її кольору)">Зробити васалом</button>
-              <button disabled={busy || !picked.size} onClick={() => apply('free')}
-                title="Країни-власники виділених районів більше не васали">Зняти васалітет</button>
-            </div>
-          )}
-          {isAdmin && target && newVassals.length > 0 && (
-            <p className="muted small">Васал: {newVassals.map(cname).join(', ')}. Сюзерен: {cname(target)}.</p>
-          )}
-          {isAdmin && (
-            <NewCountryFromPicked picked={pickedInfo} state={state} busy={busy}
-              onCreate={(country) => run(async () => {
-                const changes = pickedInfo.map((p) => ({
-                  sid: p.sid, owner: country.code, controller: country.code,
-                  prev: { owner: p.owner, controller: p.controller }, orig: p.overlay ? undefined : p.iso,
-                }));
-                await createCountry(country, changes, who);
-                onClearPicked();
-              }, `Країну «${country.name_uk}» (${country.code}) створено, їй передано ${districts(pickedInfo.length)}`)} />
-          )}
-          {vassals.length > 0 && (
-            <Hint title={`Васали (${vassals.length})`}>
-              <ul className="plain">{vassals.map((c) => (
-                <li key={c.code} className="row">
-                  <span className="grow">{name(c, lang)} (сюзерен: {name(state.countries[c.overlord], lang) || c.overlord})</span>
-                  {isAdmin && <button className="link" disabled={busy} onClick={() => freeVassal(c.code)}>зняти</button>}
-                </li>
-              ))}</ul>
-            </Hint>
-          )}
-        </div>
+        <Territory picked={pickedInfo} state={state} countries={countries} lang={lang} busy={busy} isAdmin={isAdmin} selection={selection}
+          onMove={move} onVassal={makeVassals} onFree={freeVassals}>
+          <NewCountryFromPicked picked={pickedInfo} state={state} busy={busy}
+            onCreate={(country) => run(async () => {
+              const changes = pickedInfo.map((p) => ({
+                sid: p.sid, owner: country.code, controller: country.code,
+                prev: { owner: p.owner, controller: p.controller }, orig: p.overlay ? undefined : p.iso,
+              }));
+              await createCountry(country, changes, who);
+              selection.clear(false);
+            }, `Країну «${country.name_uk}» (${country.code}) створено, їй передано ${districts(pickedInfo.length)}`)} />
+        </Territory>
       )}
 
       {tab === 'draw' && (
@@ -284,25 +197,23 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
       {tab === 'people' && isAdmin && <PeopleTab me={me} who={who} notify={notify} />}
 
       {tab === 'alliance' && isAdmin && (
-        <AllianceEditor state={state} countries={countries} lang={lang} busy={busy}
+        <AllianceEditor mapClick={mapClick} state={state} countries={countries} lang={lang} busy={busy}
           onSave={(a) => run(() => saveAlliance(a, state.alliances, who), `Альянс «${a.name_uk || a.name_en}» збережено`)}
           onDelete={(id) => run(() => deleteAlliance(id, state.alliances, who), 'Альянс видалено')} />
       )}
 
       {tab === 'country' && isAdmin && (
-        <CountryEditor countries={countries} state={state} lang={lang} busy={busy}
+        <CountryEditor mapClick={mapClick} selection={selection} notify={notify} countries={countries} state={state} lang={lang} busy={busy}
           onSave={(code, patch) => run(() => updateCountry(code, patch, who),
             `${state.countries[code] ? 'Зміни країни' : 'Країну'} ${patch.name_uk || cname(code)} ${state.countries[code] ? 'збережено' : 'створено'}`)} />
       )}
 
-      {tab === 'log' && <Log countries={countries} state={state} lang={lang} onUndo={(entry) => run(() => undo(entry, who), 'Зміну скасовано')} />}
-      {tab === 'log' && isAdmin && !me.demo && <WipeCard onChanged={onChanged} notify={notify} />}
+      {tab === 'log' && <Log countries={countries} state={state} lang={lang} onUndo={(entry) => run(() => undo(entry, who), 'Зміну скасовано')}
+        onShow={(sids) => { if (!selection.show(sids)) notify('Цих районів на карті вже немає', 'error'); }} onCountry={selection.goTo} />}
+      {tab === 'log' && isAdmin && !me.demo && <WipeCard isOwner={me.role === 'owner'} onChanged={onChanged} notify={notify} />}
 
       </div>
-      {toast && createPortal(
-        <div key={toast.id} className={`toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} onClick={() => setToast(null)}>
-          <span>{toast.kind === 'ok' ? '✓' : '!'}</span><div>{toast.text}</div>
-        </div>, document.body)}
+      {toast}
       <div className="admin-foot">
         {me.demo ? (
           <>
@@ -312,11 +223,13 @@ export default function Admin({ state, picked, pickedInfo, onClearPicked, onPick
             }}>Скинути</button>
           </>
         ) : (
-          <button onClick={signOut}>Вийти ({me.name})</button>
+          <button onClick={signOut}>Вийти</button>
         )}
+        {(me.demo || me.role === 'owner') && <a href="#owner">Власник</a>}
         <a href={import.meta.env.BASE_URL}>До карти</a>
       </div>
     </aside>
+    </Pipette.Provider>
   );
 }
 
@@ -330,7 +243,7 @@ function isUnder(countries, code, lord) {
   return false;
 }
 
-function CountryEditor({ countries, state, lang, busy, onSave }) {
+function CountryEditor({ mapClick, selection, notify, countries, state, lang, busy, onSave }) {
   const [code, setCode] = useState('');
   const [form, setForm] = useState(null);
   const [newCode, setNewCode] = useState('');
@@ -347,6 +260,15 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
   }, [code, state]);
   useEffect(() => { setForm(saved ? JSON.parse(saved) : null); }, [code, saved]);
   const dirty = !!form && JSON.stringify(form) !== saved;
+
+  // a click on the map opens that country
+  const open = (next) => {
+    if (next === code) return;
+    if (dirty) { notify('Спершу збережи або скасуй зміни цієї країни.', 'error'); return; }
+    setCode(next);
+  };
+  useEffect(() => { mapClick.current = ({ owner }) => open(owner); return () => { mapClick.current = null; }; });
+  const land = useMemo(() => landCount(state), [state]);
 
   const num = (v) => (v === '' || v == null ? null : Number(v));
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -382,8 +304,9 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
     <div className="admin-body">
       <label>
         Країна
-        <CountryPicker countries={countries} value={code} onChange={setCode} lang={lang} />
+        <CountryPicker countries={countries} value={code} onChange={open} lang={lang} />
       </label>
+      {!form && <p className="muted small">Або натисни на країну на карті.</p>}
       {!form && (
         <label>
           Або створи нову
@@ -398,6 +321,11 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
       )}
       {form && (
         <>
+          <div className="facts">
+            <span>{state.countries[code].player ? <>Гравець: <strong>{state.countries[code].player.display_name}</strong></> : 'Без гравця'}</span>
+            {state.counts && <span>Територія: <strong>{districts(land[code] ?? 0)}</strong></span>}
+            {state.countries[code].label && <button className="link" onClick={() => selection.goTo(code)}>показати на карті</button>}
+          </div>
           <div className="row">
             <Flag country={{ ...state.countries[code], color: form.color, flag_url: form.flag_url }} className="flag" />
             <label className="inline">Колір на карті<input type="color" value={form.color} onChange={set('color')} /></label>
@@ -442,13 +370,30 @@ function CountryEditor({ countries, state, lang, busy, onSave }) {
 
 const LOG_PAGE = 25;
 
-function Log({ countries, state, lang, onUndo }) {
+function Log({ countries, state, lang, onUndo, onShow, onCountry }) {
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState('');
   const [done, setDone] = useState(() => new Set());
   const [openKeys, setOpenKeys] = useState(() => new Set());
   const [shown, setShown] = useState(LOG_PAGE);
-  const refresh = () => loadLog().then((r) => { setRows(r); setErr(''); }).catch((e) => setErr(e.message));
+  const [more, setMore] = useState(false); // older lines are still in the database
+  const [loading, setLoading] = useState(false);
+  const refresh = () => loadLog().then((r) => {
+    // keep the older pages that are already open
+    setRows((prev) => {
+      const older = r.more && prev ? prev.filter((x) => x.id < r.rows[r.rows.length - 1].id) : [];
+      if (!older.length) setMore(r.more);
+      return [...r.rows, ...older];
+    });
+    setErr('');
+  }).catch((e) => setErr(e.message));
+  const loadOlder = async () => {
+    setLoading(true);
+    try {
+      const r = await loadLog(rows[rows.length - 1].id);
+      setRows((prev) => [...prev, ...r.rows]); setMore(r.more); setShown((n) => n + LOG_PAGE);
+    } catch (e) { setErr(e.message); } finally { setLoading(false); }
+  };
   useEffect(() => { refresh(); }, [state]); // every change of the map is a new line here
   const [who, setWho] = useState('');
   const [country, setCountry] = useState('');
@@ -463,7 +408,7 @@ function Log({ countries, state, lang, onUndo }) {
   if (!rows.length) return <p className="muted empty">Змін ще не було.</p>;
 
   const isUndone = (r) => r.undone || done.has(r.id);
-  const time = (t) => new Date(t).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const time = (t) => new Date(t).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
   const undoItems = async (items) => {
     const todo = items.filter((r) => r.undo && !isUndone(r));
     if (!todo.length) return;
@@ -495,12 +440,16 @@ function Log({ countries, state, lang, onUndo }) {
       </div>
       {!groups.length && <p className="muted empty">Таких змін немає.</p>}
       <ul className="log compact">
-        {groups.slice(0, shown).map((g) => {
+        {groups.slice(0, shown).flatMap((g, i, all) => {
+          const day = dayName(g.at);
+          const heading = i === 0 || dayName(all[i - 1].at) !== day ? [<li key={`day-${g.key}`} className="day">{day}</li>] : [];
+          const sids = [...new Set(g.items.flatMap((r) => r.sids ?? (Array.isArray(r.undo) ? r.undo.map((u) => String(u.sid)) : [])))];
+          const country = g.kind === 'countries' && g.items.length === 1 && state.countries[g.items[0].codes[0]] ? g.items[0].codes[0] : null;
           const many = g.items.length > 1;
           const open = openKeys.has(g.key);
           const allUndone = g.items.every(isUndone);
           const canUndo = g.items.some((r) => r.undo && !isUndone(r));
-          return (
+          return [...heading, (
             <li key={g.key} className={allUndone ? 'undone' : ''}>
               {many ? (
                 <button className={`log-head${open ? ' open' : ''}`} aria-expanded={open} onClick={() => toggle(g.key)}>
@@ -509,9 +458,13 @@ function Log({ countries, state, lang, onUndo }) {
                 </button>
               ) : <div className="log-head"><span className="muted">{time(g.at)} · {g.who}</span></div>}
               <div>{groupTitle(g)}</div>
-              {allUndone ? <span className="muted">скасовано</span> : canUndo && (
-                <button className="link" onClick={() => undoItems(g.items)}>{many ? 'скасувати все' : 'скасувати'}</button>
-              )}
+              <div className="actions">
+                {allUndone ? <span className="muted">скасовано</span> : canUndo && (
+                  <button className="link" onClick={() => undoItems(g.items)}>{many ? 'скасувати все' : 'скасувати'}</button>
+                )}
+                {sids.length > 0 && <button className="link" onClick={() => onShow(sids)}>показати</button>}
+                {country && <button className="link" onClick={() => onCountry(country)}>показати</button>}
+              </div>
               {many && open && (
                 <ul className="log-items">
                   {g.items.map((r) => (
@@ -523,12 +476,12 @@ function Log({ countries, state, lang, onUndo }) {
                 </ul>
               )}
             </li>
-          );
+          )];
         })}
       </ul>
-      {groups.length > shown && (
-        <button className="link" onClick={() => setShown((n) => n + LOG_PAGE)}>показати ще ({groups.length - shown})</button>
-      )}
+      {groups.length > shown
+        ? <button className="link" onClick={() => setShown((n) => n + LOG_PAGE)}>показати ще ({groups.length - shown})</button>
+        : more && <button className="link" disabled={loading} onClick={loadOlder}>{loading ? 'Завантажую…' : 'завантажити старіші зміни'}</button>}
     </>
   );
 }
@@ -717,7 +670,7 @@ function NewCountryFromPicked({ picked, state, busy, onCreate }) {
   );
 }
 
-function AllianceEditor({ state, countries, lang, busy, onSave, onDelete }) {
+function AllianceEditor({ mapClick, state, countries, lang, busy, onSave, onDelete }) {
   const [id, setId] = useState('');
   const [form, setForm] = useState(null);
   const [add, setAdd] = useState('');
@@ -725,6 +678,12 @@ function AllianceEditor({ state, countries, lang, busy, onSave, onDelete }) {
   const found = state.alliances.find((a) => a.id === id);
   const saved = found ? JSON.stringify(found) : '';
   useEffect(() => { if (saved) setForm(JSON.parse(saved)); }, [id, saved]);
+  // a click on the map adds a country to the open alliance or takes it out
+  useEffect(() => {
+    mapClick.current = ({ owner }) => setForm((f) => (!f ? f
+      : { ...f, members: f.members.includes(owner) ? f.members.filter((m) => m !== owner) : [...f.members, owner] }));
+    return () => { mapClick.current = null; };
+  }, [mapClick]);
   const startNew = () => {
     setId('');
     setForm({ id: 'a' + Date.now().toString(36), name_uk: '', name_en: '', color: '#3355aa', members: [], isNew: true });
@@ -752,6 +711,7 @@ function AllianceEditor({ state, countries, lang, busy, onSave, onDelete }) {
             <CountryPicker countries={countries.filter((c) => !form.members.includes(c.code))} value={add} lang={lang}
               onChange={(code) => { if (code) setForm({ ...form, members: [...form.members, code] }); setAdd(''); }} />
           </label>
+          <p className="muted small">Натискай на країни на карті, щоб додати їх або прибрати. Учасників: {form.members.length}.</p>
           <ul className="members">
             {form.members.map((code) => {
               const c = state.countries[code];
@@ -863,58 +823,42 @@ function ColorChoice({ value, onChange }) {
 function PeopleTab({ me, who, notify }) {
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ discord_id: '', note: '', role: 'curator' });
-  const refresh = () => loadStaff().then(setRows).catch((e) => setErr(e.message));
+  const refresh = () => loadStaff().then((r) => { setRows(r); setErr(''); }).catch((e) => setErr(e.message));
   useEffect(() => { refresh(); }, []);
-  const act = async (fn, okText) => {
-    setBusy(true); setErr('');
-    try { await fn(); await refresh(); if (okText) notify(okText); } catch (e) { notify(`Не вдалося: ${e.message ?? e}`, 'error'); } finally { setBusy(false); }
-  };
-  const roleName = (r) => ROLES[r] ?? r;
+  const [busy, act] = useAct(notify, refresh);
+  const order = Object.keys(ROLES);
+  const sorted = [...(rows ?? [])].sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
+  const isOwner = me.role === 'owner' || me.demo;
   return (
     <div className="admin-body">
       <h3>Додати людину</h3>
-      <Hint title="Хто що може і де взяти Discord ID">
-        <p>Куратор змінює території, межі й лінії фронту. Адмін може все, зокрема країни, альянси і цей список.</p>
-        <p>Discord ID: у Discord увімкни «Режим розробника» (Налаштування → Розширені), потім права кнопка по людині →
-          «Копіювати ID». Людина також побачить свій ID, якщо увійде в адмінку без ролі.</p>
-      </Hint>
-      <label>Discord ID<input value={form.discord_id} inputMode="numeric" placeholder="123456789012345678"
-        onChange={(e) => setForm({ ...form, discord_id: e.target.value })} /></label>
-      <label>Хто це (нік, для себе)<input value={form.note} placeholder="Наприклад, Іван"
-        onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
-      <Segmented label="Роль" value={form.role} options={[['curator', 'Куратор'], ['admin', 'Адмін']]} onChange={(role) => setForm({ ...form, role })} />
-      <button className="primary" disabled={busy || !form.discord_id.trim()}
-        onClick={() => act(async () => { await saveStaff(form, who); setForm({ discord_id: '', note: '', role: 'curator' }); },
-          `${form.note.trim() || form.discord_id.trim()} тепер ${roleName(form.role)}`)}>
-        Додати
-      </button>
+      <AddPerson busy={busy} onSave={addPerson(act, rows, who)} canOwner={isOwner} />
       {err && <p className="error">{err}</p>}
-      <h3>Куратори й адміни</h3>
-      {!rows ? <p className="muted">Завантаження…</p> : !rows.length ? <p className="muted">Поки нікого.</p> : (
+      <h3>Команда {rows && <span className="muted">{rows.length}</span>}</h3>
+      {rows && (isOwner || !rows.some((p) => p.role === 'owner')) && (
+        <p className="muted small">Хто скільки змінив і коли був востаннє - <a href="#owner">на сторінці власника</a>.</p>
+      )}
+      {!rows ? !err && <p className="muted">Завантаження…</p> : !rows.length ? <p className="muted">Поки нікого.</p> : (
         <ul className="log">
-          {rows.map((p) => {
+          {sorted.map((p) => {
             const self = me.discordId && p.discord_id === me.discordId;
+            const other = p.role === 'curator' ? 'admin' : 'curator';
             return (
               <li key={p.discord_id}>
-                <strong>{p.note || 'без імені'}</strong> <span className="muted">{p.discord_id}</span>
-                <div className="actions">
-                  <span>{roleName(p.role)}{self ? ' (це ти)' : ''}</span>
-                  {!self && (
-                    <>
-                      <button className="link" disabled={busy}
-                        onClick={() => act(() => saveStaff({ ...p, role: p.role === 'admin' ? 'curator' : 'admin' }, who),
-                          `${p.note || p.discord_id} тепер ${roleName(p.role === 'admin' ? 'curator' : 'admin')}`)}>
-                        зробити {p.role === 'admin' ? 'куратором' : 'адміном'}
-                      </button>
-                      <button className="link" disabled={busy}
-                        onClick={async () => { if (await ask({ title: `Зняти роль з ${p.note || p.discord_id}?`, text: 'Людина більше не зможе редагувати карту.', ok: 'Зняти роль', danger: true })) act(() => removeStaff(p.discord_id, who), `З ${p.note || p.discord_id} знято роль`); }}>
-                        зняти роль
-                      </button>
-                    </>
-                  )}
-                </div>
+                <div className="line-head"><strong>{p.note || 'без імені'}</strong><span className={`badge role-${p.role}`}>{ROLES[p.role]}{self ? ', це ти' : ''}</span></div>
+                <span className="muted">{p.discord_id}</span>
+                {!self && (p.role !== 'owner' || isOwner) && (
+                  <div className="actions">
+                    <button className="link" disabled={busy}
+                      onClick={() => act(() => saveStaff({ ...p, role: other }, who), `${p.note || p.discord_id} тепер ${ROLES[other]}`)}>
+                      зробити {other === 'admin' ? 'адміном' : 'куратором'}
+                    </button>
+                    <button className="link" disabled={busy}
+                      onClick={async () => { if (await ask({ title: `Зняти роль з ${p.note || p.discord_id}?`, text: 'Людина більше не зможе редагувати карту.', ok: 'Зняти роль', danger: true })) act(() => removeStaff(p.discord_id, who), `З ${p.note || p.discord_id} знято роль`); }}>
+                      зняти роль
+                    </button>
+                  </div>
+                )}
               </li>
             );
           })}
@@ -933,7 +877,6 @@ function BotSection({ notify }) {
   const refresh = () => Promise.all([loadBotStatus(), loadPlayers()])
     .then(([s, p]) => { setStatus(s); setPlayers(p); }).catch(() => {});
   useEffect(() => { refresh(); }, []);
-  const when = (t) => (t ? new Date(t).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' }) : '-');
   const sync = async () => {
     setBusy(true);
     try {
@@ -981,48 +924,10 @@ function BotSection({ notify }) {
   );
 }
 
-/** "1 район", "3 райони", "12 районів" */
-function districts(n) {
-  const m10 = n % 10, m100 = n % 100;
-  const w = m10 === 1 && m100 !== 11 ? 'район' : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'райони' : 'районів';
-  return `${n} ${w}`;
-}
-
 const WIPE_WORD = 'ВАЙП';
 
-/** Sets or changes the password that a new wipe asks for. The database keeps only its hash. */
-function WipePassword({ isSet, onDone, notify }) {
-  const [old, setOld] = useState('');
-  const [next, setNext] = useState('');
-  const [again, setAgain] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const save = async (e) => {
-    e.preventDefault();
-    if (next !== again) { setErr('Паролі не збігаються.'); return; }
-    setBusy(true); setErr('');
-    try {
-      await setWipePassword(next, old);
-      notify(isSet ? 'Пароль вайпу змінено' : 'Пароль вайпу задано');
-      onDone();
-    } catch (x) { setErr(x.message ?? String(x)); setBusy(false); }
-  };
-  return (
-    <form className="note" onSubmit={save} autoComplete="off">
-      {isSet && <label>Старий пароль<input type="password" autoComplete="off" value={old} onChange={(e) => setOld(e.target.value)} /></label>}
-      <label>Новий пароль (від 8 символів)<input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></label>
-      <label>Ще раз<input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></label>
-      {err && <p className="error" role="alert">{err}</p>}
-      <div className="actions">
-        <button className="primary" disabled={busy || next.length < 8 || !again || (isSet && !old)}>Зберегти пароль</button>
-        {isSet && <button type="button" onClick={onDone}>Скасувати</button>}
-      </div>
-    </form>
-  );
-}
-
 /** A new wipe: the whole map back to the start. Saved first, so a wipe pressed by mistake can be undone. */
-function WipeCard({ onChanged, notify }) {
+function WipeCard({ onChanged, notify, isOwner }) {
   const [mode, setMode] = useState(''); // '', 'wipe' or 'password'
   const [hasPassword, setHasPassword] = useState(null);
   const [word, setWord] = useState('');
@@ -1036,7 +941,6 @@ function WipeCard({ onChanged, notify }) {
     wipePasswordSet().then(setHasPassword).catch((e) => setErr(e.message ?? String(e))),
   ]);
   useEffect(() => { refresh(); }, []);
-  const when = (t) => new Date(t).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
   const noteName = (n) => ({ 'before wipe': 'перед вайпом', 'before restore': 'перед відновленням',
     'before restore districts': 'перед поверненням районів' }[n] ?? n);
   const close = () => { setMode(''); setWord(''); setPassword(''); setErr(''); };
@@ -1080,7 +984,7 @@ function WipeCard({ onChanged, notify }) {
           <button className="link" onClick={() => setMode('password')}>змінити пароль</button>
         </div>
       )}
-      {hasPassword && mode === 'password' && <WipePassword isSet onDone={() => { setMode(''); refresh(); }} notify={notify} />}
+      {hasPassword && mode === 'password' && <WipePassword isSet needOld={!isOwner} onDone={() => { setMode(''); refresh(); }} notify={notify} />}
       {hasPassword && mode === 'wipe' && (
         <form className="note" onSubmit={wipe} autoComplete="off">
           <label className="check">

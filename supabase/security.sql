@@ -20,9 +20,9 @@ language sql stable security definer set search_path = '' as $$
   select s.role from public.staff s where s.discord_id = public.current_discord_id()
 $$;
 create or replace function is_admin() returns boolean
-language sql stable set search_path = '' as $$ select coalesce(public.staff_role() = 'admin', false) $$;
+language sql stable set search_path = '' as $$ select coalesce(public.staff_role() in ('admin', 'owner'), false) $$;
 create or replace function is_staff() returns boolean
-language sql stable set search_path = '' as $$ select coalesce(public.staff_role() in ('admin', 'curator'), false) $$;
+language sql stable set search_path = '' as $$ select coalesce(public.staff_role() in ('owner', 'admin', 'curator'), false) $$;
 grant execute on function current_discord_id(), current_discord_name(), staff_role(), is_admin(), is_staff() to anon, authenticated;
 
 create or replace function log_change() returns trigger
@@ -47,13 +47,38 @@ end $$;
 revoke insert, update, delete on sectors from authenticated;
 grant update (owner, controller) on sectors to authenticated;
 
--- There is always at least one admin, otherwise nobody could give roles any more.
+-- ---------- Owner: an admin whose role other admins cannot touch ----------
+-- The first owner is named here, in the SQL editor (a Discord id instead of the dots):
+--   update staff set role = 'owner' where discord_id = '...';
+alter table staff drop constraint if exists staff_role_check;
+alter table staff add constraint staff_role_check check (role in ('curator', 'admin', 'owner'));
+
+create or replace function guard_owner() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then return coalesce(new, old); end if;  -- the SQL editor may do everything
+  if ((tg_op <> 'INSERT' and old.role = 'owner') or (tg_op <> 'DELETE' and new.role = 'owner'))
+     and staff_role() is distinct from 'owner' then
+    raise exception 'Роль власника може змінювати лише власник.';
+  end if;
+  if tg_op <> 'INSERT' and old.role = 'owner' and (tg_op = 'DELETE' or new.role <> 'owner' or new.discord_id <> old.discord_id) then
+    perform pg_advisory_xact_lock(hashtext('politds-staff'));
+    if not exists (select 1 from staff where role = 'owner' and discord_id <> old.discord_id) then
+      raise exception 'Це останній власник: спершу признач іншого.';
+    end if;
+  end if;
+  return coalesce(new, old);
+end $$;
+drop trigger if exists staff_guard_owner on staff;
+create trigger staff_guard_owner before insert or update or delete on staff for each row execute function guard_owner();
+
+-- There is always at least one admin or owner, otherwise nobody could give roles any more.
 create or replace function keep_last_admin() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  if old.role = 'admin' and (tg_op = 'DELETE' or new.role <> 'admin' or new.discord_id <> old.discord_id) then
+  if old.role in ('admin', 'owner') and (tg_op = 'DELETE' or new.role = 'curator' or new.discord_id <> old.discord_id) then
     perform pg_advisory_xact_lock(hashtext('politds-staff'));
-    if not exists (select 1 from staff where role = 'admin' and discord_id <> old.discord_id) then
+    if not exists (select 1 from staff where role in ('admin', 'owner') and discord_id <> old.discord_id) then
       raise exception 'Це останній адмін: спершу додай іншого.';
     end if;
   end if;
@@ -143,7 +168,7 @@ begin
   return exists (select 1 from app_secrets where name = 'wipe');
 end $$;
 
--- The first password: any admin. Changing it needs the old one.
+-- The first password: any admin. Changing it needs the old one, except for an owner (a forgotten password).
 create or replace function set_wipe_password(new_password text, old_password text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare bad jsonb;
@@ -151,7 +176,7 @@ begin
   if not is_admin() then raise exception 'Only an admin'; end if;
   if coalesce(length(new_password), 0) < 8 or octet_length(new_password) > 72 then return '{"error": "length"}'; end if;
   perform pg_advisory_xact_lock(hashtext('politds-wipe-password'));
-  if exists (select 1 from app_secrets where name = 'wipe') then
+  if staff_role() <> 'owner' and exists (select 1 from app_secrets where name = 'wipe') then
     bad := check_wipe_password(old_password);
     if bad is not null then return bad; end if;
   end if;
@@ -318,25 +343,94 @@ begin
     on conflict do nothing;
 end $$;
 
--- The change log without the (large) shapes.
-create or replace function staff_log(max_rows int default 500) returns table (
+-- ---------- Many districts in one step: all of them or none ----------
+-- moves: [{ owner, controller, sids: [district id, or c<number> for a hand-drawn region] }]
+create or replace function move_districts(moves jsonb) returns int
+language plpgsql security definer set search_path = public as $$
+declare m jsonb; ids text[]; done int; n int; total int := 0;
+begin
+  if not is_staff() then raise exception 'Only staff can move districts'; end if;
+  perform pg_advisory_xact_lock(hashtext('politds-map'));
+  for m in select * from jsonb_array_elements(moves) loop
+    select array_agg(distinct x) into ids from jsonb_array_elements_text(m->'sids') x;
+    if ids is null then continue; end if;
+    update sectors set owner = m->>'owner', controller = m->>'controller' where sid = any(ids);
+    get diagnostics done = row_count;
+    update custom_sectors set owner = m->>'owner', controller = m->>'controller' where 'c' || id = any(ids);
+    get diagnostics n = row_count;
+    if done + n <> cardinality(ids) then raise exception 'Карта змінилась: частини районів уже немає. Онови сторінку і спробуй ще раз.'; end if;
+    total := total + done + n;
+  end loop;
+  return total;
+end $$;
+
+-- ---------- The owner's page ----------
+-- One answer with everything it shows. While nobody is an owner yet, admins may look at it.
+create or replace function owner_overview() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare has_owner boolean := exists (select 1 from staff where role = 'owner');
+begin
+  if not (coalesce(staff_role() = 'owner', false) or (is_admin() and not has_owner)) then
+    raise exception 'Ця сторінка лише для власників.';
+  end if;
+  return jsonb_build_object(
+    'has_owner', has_owner,
+    'staff', (select coalesce(jsonb_agg(to_jsonb(x) order by array_position(array['owner', 'admin', 'curator'], x.role), x.last_change desc nulls last, x.discord_id), '[]') from (
+      -- an action: everything one person saved at one moment, however many districts it was
+      select s.discord_id, s.role, s.note, i.identity_data ->> 'avatar_url' as avatar, u.last_sign_in_at as last_sign_in,
+        coalesce(i.identity_data -> 'custom_claims' ->> 'global_name', i.identity_data ->> 'full_name', i.identity_data ->> 'name') as name,
+        a.week, a.month, a.last_change
+      from staff s
+      left join auth.identities i on i.provider = 'discord' and i.provider_id = s.discord_id
+      left join auth.users u on u.id = i.user_id
+      cross join lateral (
+        select count(distinct (table_name, created_at)) filter (where created_at > now() - interval '7 days') as week,
+          count(distinct (table_name, created_at)) filter (where created_at > now() - interval '30 days') as month,
+          max(created_at) as last_change from change_log where actor = s.discord_id) a) x),
+    'former', (select coalesce(jsonb_agg(to_jsonb(x) order by x.last_change desc), '[]') from (
+      select actor as discord_id, max(actor_name) as name, count(distinct (table_name, created_at)) as actions, max(created_at) as last_change
+      from change_log l where actor is not null and created_at > now() - interval '30 days'
+        and not exists (select 1 from staff s where s.discord_id = l.actor) group by actor order by 4 desc limit 20) x),
+    'days', (select jsonb_agg(jsonb_build_object('day', to_char(d, 'YYYY-MM-DD'), 'actions', coalesce(c.n, 0), 'people', coalesce(c.p, 0)) order by d)
+      from generate_series((now() at time zone 'Europe/Kyiv')::date - 29, (now() at time zone 'Europe/Kyiv')::date, interval '1 day') d
+      left join (select (created_at at time zone 'Europe/Kyiv')::date as day, count(distinct (actor, table_name, created_at)) as n, count(distinct actor) as p
+        from change_log where actor is not null and created_at > now() - interval '32 days' group by 1) c on c.day = d::date),
+    'events', (select coalesce(jsonb_agg(to_jsonb(x) order by x.id desc), '[]') from (
+      select id, actor, actor_name, table_name, row_key, before, after, created_at from change_log
+      where table_name in ('staff', 'wipe') order by id desc limit 15) x),
+    'map', jsonb_build_object(
+      'countries', (select count(*) from countries where is_active),
+      'players', (select count(*) from players where confirmed),
+      'moved', (select count(*) from sectors where owner <> orig_owner),
+      'occupied', (select count(*) from sectors where controller <> owner),
+      'drawn', (select count(*) from custom_sectors where note is distinct from 'start'),
+      'fronts', (select count(*) from front_lines)),
+    'wipe', (select jsonb_build_object('password_set', count(*) > 0, 'changed_at', max(updated_at), 'locked_until', max(locked_until)) from app_secrets where name = 'wipe')
+      || jsonb_build_object('last_wipe', (select max(created_at) from change_log where table_name = 'wipe' and row_key = 'wipe')),
+    'snapshots', (select jsonb_build_object('count', count(*), 'last', max(created_at)) from snapshots),
+    'db_bytes', pg_database_size(current_database()));
+end $$;
+
+-- The change log without the (large) shapes, newest first; before_id: the next page.
+drop function if exists staff_log(int);
+create or replace function staff_log(max_rows int default 500, before_id bigint default null) returns table (
   id bigint, actor text, actor_name text, table_name text, row_key text, before jsonb, after jsonb, created_at timestamptz)
 language sql stable security invoker set search_path = public as $$
   select l.id, l.actor, l.actor_name, l.table_name, l.row_key,
     case when l.table_name = 'drawing' then '{}'::jsonb else l.before - 'geometry' end, l.after - 'geometry' - 'marks', l.created_at
-  from change_log l order by l.id desc limit least(max_rows, 2000)
+  from change_log l where before_id is null or l.id < before_id order by l.id desc limit least(max_rows, 2000)
 $$;
 
 do $$
 declare f text;
 begin
   foreach f in array array['wipe_password_set()', 'set_wipe_password(text, text)', 'start_wipe(text, jsonb, boolean)', 'save_drawing(jsonb)',
-    'undo_drawing(bigint)', 'restore_districts(jsonb)', 'save_alliance(jsonb)', 'staff_log(int)'] loop
+    'undo_drawing(bigint)', 'restore_districts(jsonb)', 'save_alliance(jsonb)', 'staff_log(int, bigint)', 'move_districts(jsonb)', 'owner_overview()'] loop
     execute format('revoke all on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;
 end $$;
-revoke all on function log_change(), keep_last_admin(), prune_snapshots() from public, anon, authenticated;
+revoke all on function log_change(), keep_last_admin(), guard_owner(), prune_snapshots() from public, anon, authenticated;
 
 notify pgrst, 'reload schema';  -- the site sees the new functions at once
 select discord_id, role, note from staff order by role, note;  -- check that you know everyone here

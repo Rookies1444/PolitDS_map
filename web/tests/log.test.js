@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toEntry, groupLog, groupTitle, filterLog, sectorsToUndo, changedSince } from '../src/log.js';
+import { toEntry, groupLog, groupTitle, filterLog, sectorsToUndo, changedSince, wholeGroups, dayName } from '../src/log.js';
 
 const sector = (id, sid, from, to, at = '2026-12-23T10:00:00Z', who = 'Іван') => toEntry({
   id, created_at: at, actor_name: who, table_name: 'sectors', row_key: sid,
@@ -59,4 +59,31 @@ test('a drawing can be undone once, a country goes back to its old data', () => 
   assert.equal(toEntry({ ...d, after: { ...d.after, undone: true } }).undo, null);
   const c = toEntry({ id: 8, created_at: '2026-01-01', table_name: 'countries', row_key: 'UKR', before: { code: 'UKR', color: '#1', updated_at: 'x' }, after: { code: 'UKR', color: '#2' } });
   assert.deepEqual(c.undo, { code: 'UKR', patch: { color: '#1' } });
+});
+
+test('the log is read until its groups are whole', async () => {
+  // ids 30..1: a war of 25 districts (30-6), then 5 changes of another person
+  const at = (id) => new Date(1e12 + (id > 5 ? 9e6 : id * 6e4)).toISOString();
+  const all = Array.from({ length: 30 }, (_, i) => 30 - i).map((id) => ({ id, at: at(id), who: id > 5 ? 'A' : 'B', kind: 'sectors', text: '' }));
+  const page = async (before) => all.filter((r) => before === null || r.id < before).slice(0, 10);
+  const first = await wholeGroups(page, null, 10);
+  assert.equal(first.more, true);
+  assert.equal(groupLog(first.rows)[0].items.length, 25, 'the whole war, though a page has only 10 lines');
+  assert.equal(first.rows.length, 29, 'the last group might go on in the next page: it is left for later');
+  const rest = await wholeGroups(page, first.rows.at(-1).id, 10);
+  assert.deepEqual([rest.rows.length, rest.more], [1, false]);
+});
+test('names of days', () => {
+  const now = new Date(2026, 0, 1, 0, 30);
+  assert.equal(dayName(new Date(2026, 0, 1, 0, 5), now), 'Сьогодні');
+  assert.equal(dayName(new Date(2025, 11, 31, 23, 59), now), 'Вчора');
+  assert.match(dayName(new Date(2025, 11, 30), now), /30 грудня 2025/);
+});
+
+test('a change and its undoing seconds later are two lines, not one', () => {
+  const rows = [sector(4, 'B', 'POL', 'UKR', '2026-12-23T10:00:05Z'), sector(3, 'A', 'POL', 'UKR', '2026-12-23T10:00:05Z'),
+    sector(2, 'B', 'UKR', 'POL', '2026-12-23T10:00:00Z'), sector(1, 'A', 'UKR', 'POL', '2026-12-23T10:00:00Z')];
+  const g = groupLog(rows);
+  assert.deepEqual(g.map((x) => x.items.map((r) => r.id)), [[4, 3], [2, 1]]);
+  assert.match(groupTitle(g[0]), /POL\/POL → UKR\/UKR/);
 });
