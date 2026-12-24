@@ -239,6 +239,9 @@ select same('... but not of other kinds', (select count(*)::text from snapshots 
 
 -- ---------- owner ----------
 update auth.users set last_sign_in_at = '2026-01-02 03:04:05+00' where id = '00000000-0000-0000-0000-00000000000b';
+-- Discord sends an empty display name for people who never set one
+reset role; update auth.identities set identity_data = '{"custom_claims": {"global_name": ""}, "full_name": "login"}' where provider_id = '111111111111111111';
+select t('admin'); select same('no display name: the login is shown', current_discord_name() || ',' || (select x->>'name' from jsonb_array_elements(owner_overview()->'staff') x where x->>'discord_id' = '111111111111111111'), 'login,login');
 select t('curator'); select fails('a curator cannot see the owner page', 'select owner_overview()', '%лише для власників%');
 select fails('a curator cannot become the owner', $q$insert into staff values ('222222222222222222', 'owner', 'me') on conflict (discord_id) do update set role = excluded.role$q$);
 select t('admin');

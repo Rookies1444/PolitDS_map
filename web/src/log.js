@@ -46,7 +46,7 @@ export function toEntry(r) {
     r.table_name === 'countries' ? r.row_key : null].filter(Boolean);
   const sids = { sectors: [r.row_key], custom_sectors: [`c${r.row_key}`], drawing: [`c${r.row_key}`] }[r.table_name] ?? []; // to show it on the map
   return {
-    id: r.id, sids, at: r.created_at, who: r.actor_name ?? r.actor ?? 'система', kind: r.table_name, text: describeRow(r),
+    id: r.id, sids, at: r.created_at, who: r.actor_name || r.actor || 'система', kind: r.table_name, text: describeRow(r),
     codes: [...new Set(codes)], undo, undone: !!a.undone,
   };
 }

@@ -11,7 +11,7 @@ $$;
 
 create or replace function current_discord_name() returns text
 language sql stable security definer set search_path = '' as $$
-  select coalesce(i.identity_data -> 'custom_claims' ->> 'global_name', i.identity_data ->> 'full_name', i.identity_data ->> 'name')
+  select coalesce(nullif(btrim(i.identity_data -> 'custom_claims' ->> 'global_name'), ''), i.identity_data ->> 'full_name', i.identity_data ->> 'name')
   from auth.identities i where i.user_id = auth.uid() and i.provider = 'discord' limit 1
 $$;
 
@@ -378,7 +378,7 @@ begin
     'staff', (select coalesce(jsonb_agg(to_jsonb(x) order by array_position(array['owner', 'admin', 'curator'], x.role), x.last_change desc nulls last, x.discord_id), '[]') from (
       -- an action: everything one person saved at one moment, however many districts it was
       select s.discord_id, s.role, s.note, i.identity_data ->> 'avatar_url' as avatar, u.last_sign_in_at as last_sign_in,
-        coalesce(i.identity_data -> 'custom_claims' ->> 'global_name', i.identity_data ->> 'full_name', i.identity_data ->> 'name') as name,
+        coalesce(nullif(btrim(i.identity_data -> 'custom_claims' ->> 'global_name'), ''), i.identity_data ->> 'full_name', i.identity_data ->> 'name') as name,
         a.week, a.month, a.last_change
       from staff s
       left join auth.identities i on i.provider = 'discord' and i.provider_id = s.discord_id
