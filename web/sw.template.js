@@ -61,6 +61,7 @@ self.addEventListener('fetch', (e) => {
   if (url.href.startsWith(HOME)) {
     const path = url.href.slice(HOME.length);
     if (path.startsWith('assets/')) e.respondWith(cacheFirst(request, SHELL)); // names change with the content
+    else if (path.startsWith('data/far/')) e.respondWith(cacheFirst(request, SHELL));
     else if (path === 'data/counts.json') e.respondWith(networkFirst(request, SHELL, request, 4000));
     return;
   }

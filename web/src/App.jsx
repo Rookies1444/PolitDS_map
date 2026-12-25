@@ -15,6 +15,7 @@ import { AskHost, CountryPicker, Icon, countryName } from './ui.jsx';
 import { loadRegionGeo, cutWithPolygon, overlaps, toMP, fromMP, bbox, hit, ownerOutlines, cellAt, stampAlong, splitCells, fillCells, cellRects, cellsToMP, restorePlan } from './geoedit.js';
 import { indexDistricts, inBox, ofRegion, ofCountry, bySids, allPicked, boundsOf, landCount } from './select.js';
 import { PAGE } from './page.js';
+import { farFeatures, farPlan, loadFar } from './far.js';
 import Admin from './Admin.jsx';
 
 
@@ -41,12 +42,12 @@ function loadMapType() {
  * both sides. Runs after the map has drawn (it reads what is on screen).
  */
 let trimTimer = null;
-function trimBorders(map, outlines, overrideBySid) {
+function trimBorders(map, outlines, overrideBySid, farMain) {
   clearTimeout(trimTimer);
   if (!outlines?.features.length) return;
   trimTimer = setTimeout(() => {
-    if (!map.areTilesLoaded()) { map.once('idle', () => trimBorders(map, outlines, overrideBySid)); return; }
-    const layers = ['custom-fill', 'shapes-fill', 'sectors-fill'].filter((id) => map.getLayer(id));
+    if (!map.areTilesLoaded()) { map.once('idle', () => trimBorders(map, outlines, overrideBySid, farMain)); return; }
+    const layers = ['custom-fill', 'shapes-fill', 'sectors-fill', 'far-fill', 'countries-fill'].filter((id) => map.getLayer(id));
     const canvas = map.getCanvas();
     const W = canvas.clientWidth, H = canvas.clientHeight;
     const ownerAt = (x, y) => {
@@ -55,6 +56,7 @@ function trimBorders(map, outlines, overrideBySid) {
       if (!f) return null; // sea
       const p = f.properties;
       if (f.layer.id === 'sectors-fill') return overrideBySid[p.sid]?.owner ?? p.iso;
+      if (f.layer.id === 'countries-fill') return farMain[p.iso] ?? p.iso;
       return p.owner;
     };
     const STEP = 6, SIDE = 3; // pixels
@@ -238,6 +240,13 @@ export default function App() {
         });
         const [under, fill, occupied, ...lines] = sectorLayers(['get', 'iso'], ['get', 'iso'], {});
         map.addLayer(under, 'relief');
+        // small districts that the tiles leave out from far away and that are not like the rest of their country, see far.js
+        map.addSource('far', { type: 'geojson', tolerance: 0.1, data: { type: 'FeatureCollection', features: [] } });
+        map.addLayer({ id: 'far-fill', type: 'fill', source: 'far', maxzoom: under.maxzoom,
+          paint: { 'fill-color': '#999', 'fill-antialias': false } }, 'relief');
+        map.addLayer({ id: 'far-occupied', type: 'fill', source: 'far', maxzoom: under.maxzoom,
+          filter: ['!=', ['get', 'owner'], ['get', 'controller']],
+          paint: { 'fill-pattern': ['concat', 'hatch-', ['get', 'controller']] } }, 'relief');
         map.addLayer(fill, 'relief');
         map.addLayer(occupied, 'relief');
         // Districts reshaped by a drawing (kind 'sector') sit with the other districts, under the borders;
@@ -341,6 +350,8 @@ export default function App() {
     [state],
   );
 
+  const far = useMemo(() => farPlan(state ?? {}), [state]);
+
   // Apply state to the map
   useEffect(() => {
     const map = mapRef.current;
@@ -355,7 +366,10 @@ export default function App() {
       if (map.hasImage(id)) map.updateImage(id, img); else map.addImage(id, img);
     }
     map.setPaintProperty('sectors-fill', 'fill-color', colorExpr(owner, colors));
-    map.setPaintProperty('countries-fill', 'fill-color', colorExpr(['get', 'iso'], colors));
+    // the whole country, seen where its districts are too small to be drawn: in the colour of who owns most of it now
+    map.setPaintProperty('countries-fill', 'fill-color', colorExpr(['get', 'iso'],
+      { ...colors, ...Object.fromEntries(Object.entries(far.main).map(([iso, owner]) => [iso, colors[owner] ?? colors[iso]])) }));
+    map.setPaintProperty('far-fill', 'fill-color', colorExpr(['get', 'owner'], colors));
     map.setFilter('sectors-occupied', ['!=', owner, controller]);
     map.setPaintProperty('sectors-occupied', 'fill-pattern', ['concat', 'hatch-', controller]);
     // Districts reshaped by a drawing are hidden in the tiles and drawn from their new shape instead
@@ -390,7 +404,7 @@ export default function App() {
       outlinesRef.current = ownerOutlines(custom);
       map.getSource('custom-borders').setData(outlinesRef.current);
     }
-    trimRef.current = () => trimBorders(map, outlinesRef.current, overrideBySid);
+    trimRef.current = () => trimBorders(map, outlinesRef.current, overrideBySid, far.main);
     trimRef.current();
     // a country keeps its label only while it still holds territory
     const count = landCount(state);
@@ -405,7 +419,19 @@ export default function App() {
       map.getSource('fronts').setData(frontsData);
       map.getSource('front-labels').setData(frontsData);
     }
-  }, [state, mapReady, allianceMembers, lang, overrideBySid]);
+  }, [state, mapReady, allianceMembers, lang, overrideBySid, far]);
+
+  // ... and its districts that belong to somebody else: their rough shapes come from a small file per country
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return undefined;
+    let gone = false;
+    Promise.all(far.mixed.map(async (iso) => [iso, await loadFar(iso)])).then((list) => {
+      if (gone || !map.getSource('far')) return;
+      map.getSource('far').setData({ type: 'FeatureCollection', features: farFeatures(Object.fromEntries(list), far.main, overrideBySid) });
+    });
+    return () => { gone = true; };
+  }, [far, overrideBySid, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -529,7 +555,7 @@ export default function App() {
   }, [rememberPicked, replacePicked]);
 
   const latest = useRef({ state: null, overrides: {} }); // for the map's event handlers
-  latest.current = { state, overrides: overrideBySid };
+  latest.current = { state, overrides: overrideBySid, far };
   const pickRegion = useCallback((rid) => pickMany(indexRef.current ? ofRegion(indexRef.current, rid, latest.current.state) : []), [pickMany]);
   const pickCountry = useCallback((code) => pickMany(indexRef.current
     ? ofCountry(indexRef.current, code, latest.current.state, latest.current.overrides) : []), [pickMany]);
@@ -807,8 +833,21 @@ export default function App() {
       }
       const over = map.queryRenderedFeatures(e.point, { layers: ['custom-fill', 'shapes-fill'] })[0];
       const f = over ?? map.queryRenderedFeatures(e.point, { layers: ['sectors-fill'] })[0];
+      if (!f) {
+        // the district here is too small to be drawn from this far, or was never loaded (no connection): its country is known
+        const g = map.queryRenderedFeatures(e.point, { layers: ['far-fill', 'countries-fill'] })[0]?.properties;
+        const owner = g && (g.owner ?? latest.current.far.main[g.iso] ?? g.iso);
+        if (ADMIN) {
+          if (!owner) return;
+          if (adminClickRef.current) adminClickRef.current({ owner });
+          else if (pickModeRef.current === 'country' && indexRef.current && !e.originalEvent.shiftKey) pickCountry(owner);
+          return;
+        }
+        select(null);
+        setSelection(owner ? { custom: { owner, controller: g.controller ?? owner } } : null);
+        return;
+      }
       if (ADMIN) {
-        if (!f) return;
         const p = f.properties;
         const now = latest.current;
         const owner = (p.kind === 'custom' ? p.owner : now.overrides[p.sid]?.owner) ?? p.iso;
@@ -824,7 +863,6 @@ export default function App() {
         setSelection({ custom: over.properties, sid: over.properties.sid, name: over.properties.name, rid: over.properties.rid });
         return;
       }
-      if (!f) { select(null); setSelection(null); return; }
       const sid = f.properties.sid;
       select(sid);
       setSelection({ sid, name: f.properties.name, rid: f.properties.rid, iso: f.properties.iso });
@@ -832,7 +870,7 @@ export default function App() {
     const onMove = (e) => {
       if (drawActiveRef.current) return;
       if (pickModeRef.current === 'box' && !adminClickRef.current) { map.getCanvas().style.cursor = 'crosshair'; return; }
-      map.getCanvas().style.cursor = map.queryRenderedFeatures(e.point, { layers: ['sectors-fill'] }).length ? 'pointer' : '';
+      map.getCanvas().style.cursor = map.queryRenderedFeatures(e.point, { layers: ['sectors-fill', 'countries-fill'] }).length ? 'pointer' : '';
     };
     const onDbl = (e) => {
       if (!drawActiveRef.current) return;
